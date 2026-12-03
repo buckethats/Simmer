@@ -95,7 +95,6 @@ import com.example.util.RecipeMath
 fun RecipeDetailScreen(
     recipe: Recipe?,
     userState: RecipeUserState?,
-    currentUserId: String,
     defaultMeasurementSystem: String,
     folders: List<Folder>,
     onBack: () -> Unit,
@@ -109,7 +108,7 @@ fun RecipeDetailScreen(
     onEditRecipe: (Recipe) -> Unit,
     onDeleteRecipe: (String) -> Unit,
     onMoveToFolder: (Recipe, Folder) -> Unit,
-    onShareRecipeLink: (Recipe, (String) -> Unit) -> Unit,
+    onFormatShareText: (Recipe, Int, String) -> String,
     onShowMessage: (String) -> Unit
 ) {
     if (recipe == null) {
@@ -141,8 +140,6 @@ fun RecipeDetailScreen(
     val isFavorite = userState?.favorite == true
     val checkedIngredients = userState?.checkedIngredients.orEmpty()
     val completedSteps = userState?.completedSteps.orEmpty()
-    val canEdit = recipe.ownerId == currentUserId || currentUserId in recipe.editorUids
-    val isOwner = recipe.ownerId == currentUserId
 
     var currentServings by remember(recipe.id, recipe.servings) {
         mutableIntStateOf(recipe.servings.coerceAtLeast(1))
@@ -153,7 +150,6 @@ fun RecipeDetailScreen(
     var menuExpanded by remember { mutableStateOf(false) }
     var showMoveFolderDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
-    var shareLinkResult by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(recipe.id) {
         onRecordViewed(recipe.id)
@@ -195,9 +191,13 @@ fun RecipeDetailScreen(
                     }
                     IconButton(
                         onClick = {
-                            onShareRecipeLink(recipe) { link ->
-                                shareLinkResult = link
+                            val shareText = onFormatShareText(recipe, currentServings, measurementSystem)
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, recipe.title)
+                                putExtra(Intent.EXTRA_TEXT, shareText)
                             }
+                            context.startActivity(Intent.createChooser(shareIntent, "Share recipe"))
                         },
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
@@ -216,17 +216,15 @@ fun RecipeDetailScreen(
                             expanded = menuExpanded,
                             onDismissRequest = { menuExpanded = false }
                         ) {
-                            if (canEdit) {
-                                DropdownMenuItem(
-                                    text = { Text("Edit recipe") },
-                                    leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
-                                    onClick = {
-                                        menuExpanded = false
-                                        onEditRecipe(recipe)
-                                    }
-                                )
-                            }
-                            if (isOwner && folders.isNotEmpty()) {
+                            DropdownMenuItem(
+                                text = { Text("Edit recipe") },
+                                leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onEditRecipe(recipe)
+                                }
+                            )
+                            if (folders.isNotEmpty()) {
                                 DropdownMenuItem(
                                     text = { Text("Add / Move to folder") },
                                     leadingIcon = { Icon(Icons.Outlined.DriveFileMove, contentDescription = null) },
@@ -237,6 +235,17 @@ fun RecipeDetailScreen(
                                 )
                             }
                             DropdownMenuItem(
+                                text = { Text("Copy recipe text") },
+                                leadingIcon = { Icon(Icons.Outlined.ContentCopy, contentDescription = null) },
+                                onClick = {
+                                    menuExpanded = false
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    val shareText = onFormatShareText(recipe, currentServings, measurementSystem)
+                                    clipboard?.setPrimaryClip(ClipData.newPlainText(recipe.title, shareText))
+                                    onShowMessage("Recipe copied to clipboard")
+                                }
+                            )
+                            DropdownMenuItem(
                                 text = { Text("Reset progress") },
                                 leadingIcon = { Icon(Icons.Outlined.Refresh, contentDescription = null) },
                                 onClick = {
@@ -244,22 +253,20 @@ fun RecipeDetailScreen(
                                     onResetProgress(recipe.id)
                                 }
                             )
-                            if (isOwner) {
-                                DropdownMenuItem(
-                                    text = { Text("Delete recipe", color = MaterialTheme.colorScheme.error) },
-                                    leadingIcon = {
-                                        Icon(
-                                            Icons.Outlined.DeleteOutline,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.error
-                                        )
-                                    },
-                                    onClick = {
-                                        menuExpanded = false
-                                        showDeleteConfirm = true
-                                    }
-                                )
-                            }
+                            DropdownMenuItem(
+                                text = { Text("Delete recipe", color = MaterialTheme.colorScheme.error) },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Outlined.DeleteOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    showDeleteConfirm = true
+                                }
+                            )
                         }
                     }
                 }
@@ -727,62 +734,6 @@ fun RecipeDetailScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancel") }
-            }
-        )
-    }
-
-    if (!shareLinkResult.isNullOrBlank()) {
-        val link = shareLinkResult!!
-        AlertDialog(
-            onDismissRequest = { shareLinkResult = null },
-            title = { Text("Share \"${recipe.title}\"") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Anyone with Simmer can open this private recipe link and save a copy to their cookbook.",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = link,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(12.dp)
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_SUBJECT, recipe.title)
-                            putExtra(Intent.EXTRA_TEXT, "Check out \"${recipe.title}\" on Simmer:\n$link")
-                        }
-                        context.startActivity(Intent.createChooser(shareIntent, "Share recipe"))
-                        shareLinkResult = null
-                    }
-                ) {
-                    Text("Share")
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                        clipboard?.setPrimaryClip(ClipData.newPlainText("Recipe link", link))
-                        onShowMessage("Recipe link copied")
-                        shareLinkResult = null
-                    }
-                ) {
-                    Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Copy link")
-                }
             }
         )
     }

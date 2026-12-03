@@ -101,8 +101,8 @@ fun HomeScreen(
     val recentlySaved = remember(recipes) { recipes.take(10) }
     val recentlyViewed = remember(recipes, recipeStates) {
         recipes
-            .filter { recipeStates[it.id]?.lastViewedAt != null }
-            .sortedByDescending { recipeStates[it.id]?.lastViewedAt?.seconds ?: 0L }
+            .filter { recipeStates[it.id]?.lastViewedAtMillis != null }
+            .sortedByDescending { recipeStates[it.id]?.lastViewedAtMillis ?: 0L }
             .take(10)
     }
     val favorites = remember(recipes, recipeStates) {
@@ -384,7 +384,7 @@ fun HomeScreen(
                                 style = MaterialTheme.typography.titleSmall
                             )
                             Text(
-                                text = "Group recipes by meal, mood, or share with family.",
+                                text = "Group recipes by meal, cuisine, or mood on this device.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

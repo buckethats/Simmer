@@ -11,7 +11,6 @@ import com.example.data.RecipeRepository
 import com.example.data.WebContentFetcher
 import com.example.model.ExtractedRecipeDraft
 import com.example.model.Folder
-import com.example.model.FolderMember
 import com.example.model.GroceryItem
 import com.example.model.GroceryList
 import com.example.model.ImportJob
@@ -19,13 +18,9 @@ import com.example.model.ImportStage
 import com.example.model.Ingredient
 import com.example.model.Recipe
 import com.example.model.RecipeUserState
-import com.example.model.SharedRecipeSnapshot
 import com.example.model.UiState
 import com.example.model.UserProfile
 import com.example.util.RecipeMath
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
-import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -54,7 +49,6 @@ data class ImportUiState(
 )
 
 class SimmerViewModel(
-    private val currentUserId: String,
     private val recipeRepo: RecipeRepository,
     private val folderRepo: FolderRepository,
     private val groceryUserRepo: GroceryAndUserRepository,
@@ -67,51 +61,41 @@ class SimmerViewModel(
         const val STOP_TIMEOUT_MS = 5000L
     }
 
-    private fun unwrapFirestoreError(error: Throwable, fallbackMsg: String): UiState.Error {
-        val firestoreError = generateSequence(error) { it.cause }
-            .filterIsInstance<FirebaseFirestoreException>()
-            .firstOrNull()
-        if (firestoreError == null && error is CancellationException) throw error
-        val rootError = firestoreError ?: error
-        Log.w(TAG, fallbackMsg, rootError)
-        return UiState.Error(rootError.localizedMessage ?: fallbackMsg)
+    private fun handleError(error: Throwable, fallbackMsg: String): UiState.Error {
+        if (error is CancellationException) throw error
+        Log.w(TAG, fallbackMsg, error)
+        return UiState.Error(error.localizedMessage ?: fallbackMsg)
     }
 
-    val userProfile: StateFlow<UserProfile?> = groceryUserRepo.observeUserProfile(currentUserId)
+    val userProfile: StateFlow<UserProfile?> = groceryUserRepo.observeUserProfile()
         .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            Log.w(TAG, "Error observing profile", firestoreError ?: error)
+            if (error is CancellationException) throw error
+            Log.w(TAG, "Error observing profile", error)
             emit(null)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)
 
-    val recipesState: StateFlow<UiState<List<Recipe>>> = recipeRepo.observeRecipes(currentUserId)
+    val recipesState: StateFlow<UiState<List<Recipe>>> = recipeRepo.observeRecipes()
         .map<List<Recipe>, UiState<List<Recipe>>> { UiState.Success(it) }
-        .catch { emit(unwrapFirestoreError(it, "Failed to load recipes")) }
+        .catch { emit(handleError(it, "Failed to load recipes")) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
 
-    val recipeStates: StateFlow<Map<String, RecipeUserState>> = recipeRepo.observeRecipeStates(currentUserId)
+    val recipeStates: StateFlow<Map<String, RecipeUserState>> = recipeRepo.observeRecipeStates()
         .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            Log.w(TAG, "Error observing recipe states", firestoreError ?: error)
+            if (error is CancellationException) throw error
+            Log.w(TAG, "Error observing recipe states", error)
             emit(emptyMap())
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyMap())
 
-    val foldersState: StateFlow<UiState<List<Folder>>> = folderRepo.observeFolders(currentUserId)
+    val foldersState: StateFlow<UiState<List<Folder>>> = folderRepo.observeFolders()
         .map<List<Folder>, UiState<List<Folder>>> { UiState.Success(it) }
-        .catch { emit(unwrapFirestoreError(it, "Failed to load folders")) }
+        .catch { emit(handleError(it, "Failed to load folders")) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
 
-    val groceryListsState: StateFlow<UiState<List<GroceryList>>> = groceryUserRepo.observeGroceryLists(currentUserId)
+    val groceryListsState: StateFlow<UiState<List<GroceryList>>> = groceryUserRepo.observeGroceryLists()
         .map<List<GroceryList>, UiState<List<GroceryList>>> { UiState.Success(it) }
-        .catch { emit(unwrapFirestoreError(it, "Failed to load grocery lists")) }
+        .catch { emit(handleError(it, "Failed to load grocery lists")) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
 
     private val _selectedGroceryListId = MutableStateFlow<String?>(null)
@@ -130,28 +114,9 @@ class SimmerViewModel(
     val activeGroceryItems: StateFlow<List<GroceryItem>> = selectedGroceryListId
         .flatMapLatest { listId ->
             if (listId.isNullOrBlank()) flowOf(emptyList())
-            else groceryUserRepo.observeGroceryItems(listId, currentUserId)
+            else groceryUserRepo.observeGroceryItems(listId)
                 .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    emit(emptyList())
-                }
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
-
-    private val _selectedFolderId = MutableStateFlow<String?>(null)
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val activeFolderMembers: StateFlow<List<FolderMember>> = _selectedFolderId
-        .flatMapLatest { folderId ->
-            if (folderId.isNullOrBlank()) flowOf(emptyList())
-            else folderRepo.observeFolderMembers(folderId, currentUserId)
-                .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
+                    if (error is CancellationException) throw error
                     emit(emptyList())
                 }
         }
@@ -163,36 +128,18 @@ class SimmerViewModel(
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
 
-    private val _sharedRecipePreview = MutableStateFlow<SharedRecipeSnapshot?>(null)
-    val sharedRecipePreview: StateFlow<SharedRecipeSnapshot?> = _sharedRecipePreview.asStateFlow()
-
-    private var ensuredBootstrap = false
+    private var creatingDefaultList = false
 
     init {
         viewModelScope.launch {
-            val user = Firebase.auth.currentUser
-            if (user != null && user.uid == currentUserId && !ensuredBootstrap) {
-                ensuredBootstrap = true
-                groceryUserRepo.ensureUserProfile(user)
-            }
+            groceryUserRepo.ensureUserProfile()
         }
-        // Automatically ensure at least one grocery list exists once lists load
         viewModelScope.launch {
             groceryListsState.collect { state ->
-                if (state is UiState.Success && state.data.isEmpty()) {
+                if (state is UiState.Success && state.data.isEmpty() && !creatingDefaultList) {
+                    creatingDefaultList = true
                     groceryUserRepo.createGroceryList("Weekly Groceries")
-                }
-            }
-        }
-        // Keep recipe viewerUids/editorUids synced when shared folder members change
-        viewModelScope.launch {
-            combine(recipesState, foldersState) { recState, foldState ->
-                val recipes = (recState as? UiState.Success)?.data.orEmpty()
-                val folders = (foldState as? UiState.Success)?.data.orEmpty()
-                recipes to folders
-            }.collect { (recipes, folders) ->
-                if (recipes.isNotEmpty() && folders.any { it.shared }) {
-                    folderRepo.syncOwnedRecipesWithSharedFolders(recipes, folders)
+                    creatingDefaultList = false
                 }
             }
         }
@@ -208,10 +155,6 @@ class SimmerViewModel(
 
     fun selectGroceryList(listId: String) {
         _selectedGroceryListId.value = listId
-    }
-
-    fun observeMembersForFolder(folderId: String) {
-        _selectedFolderId.value = folderId
     }
 
     // --- IMPORT WORKFLOW ---
@@ -303,7 +246,6 @@ class SimmerViewModel(
             return
         }
 
-        // Duplicate URL check warning (non-blocking)
         val existingRecipes = (recipesState.value as? UiState.Success)?.data.orEmpty()
         val duplicate = if (url.isNotBlank()) {
             existingRecipes.firstOrNull { it.sourceUrl.equals(url, ignoreCase = true) }
@@ -327,7 +269,6 @@ class SimmerViewModel(
             recipeRepo.saveImportJob(
                 ImportJob(
                     id = jobId,
-                    userId = currentUserId,
                     sourceUrl = url,
                     sourcePlatform = platform,
                     rawCaption = caption,
@@ -357,7 +298,6 @@ class SimmerViewModel(
                 _importState.value = _importState.value.copy(stage = ImportStage.EXTRACTING_INFO)
             }
 
-            // Check if there is truly no extractable signal at all (e.g. blocked social link with no caption/media)
             val hasTextSignal = caption.isNotBlank() ||
                 jsonLd.isNotBlank() ||
                 fetchedDesc.length > 15 ||
@@ -369,7 +309,6 @@ class SimmerViewModel(
                 recipeRepo.saveImportJob(
                     ImportJob(
                         id = jobId,
-                        userId = currentUserId,
                         sourceUrl = url,
                         sourcePlatform = platform,
                         rawCaption = caption,
@@ -422,7 +361,6 @@ class SimmerViewModel(
                     recipeRepo.saveImportJob(
                         ImportJob(
                             id = jobId,
-                            userId = currentUserId,
                             sourceUrl = url,
                             sourcePlatform = platform,
                             rawCaption = caption,
@@ -444,7 +382,6 @@ class SimmerViewModel(
                     recipeRepo.saveImportJob(
                         ImportJob(
                             id = jobId,
-                            userId = currentUserId,
                             sourceUrl = url,
                             sourcePlatform = platform,
                             rawCaption = caption,
@@ -468,7 +405,6 @@ class SimmerViewModel(
         onSaved: (String) -> Unit
     ) {
         val draft = _importState.value.draft ?: return
-        val folders = (foldersState.value as? UiState.Success)?.data.orEmpty()
         val existingRecipes = (recipesState.value as? UiState.Success)?.data.orEmpty()
         val existing = editingRecipeId?.let { id -> existingRecipes.firstOrNull { it.id == id } }
 
@@ -479,7 +415,6 @@ class SimmerViewModel(
 
             if (existing == null) {
                 val newRecipe = Recipe(
-                    ownerId = currentUserId,
                     title = draft.title.trim().ifBlank { "Untitled Recipe" },
                     description = draft.description.trim(),
                     imageUrl = draft.imageUrl.trim(),
@@ -499,13 +434,12 @@ class SimmerViewModel(
                     tags = draft.tags,
                     folderIds = folderIds
                 )
-                recipeRepo.saveNewRecipe(newRecipe, folders).fold(
+                recipeRepo.saveNewRecipe(newRecipe).fold(
                     onSuccess = { newId ->
                         if (_importState.value.lastJobId.isNotBlank()) {
                             recipeRepo.saveImportJob(
                                 ImportJob(
                                     id = _importState.value.lastJobId,
-                                    userId = currentUserId,
                                     sourceUrl = draft.sourceUrl,
                                     sourcePlatform = draft.sourcePlatform,
                                     rawCaption = _importState.value.rawCaption,
@@ -544,9 +478,9 @@ class SimmerViewModel(
                     instructions = cleanInstructions,
                     categories = draft.categories,
                     tags = draft.tags,
-                    folderIds = if (existing.ownerId == currentUserId) folderIds else existing.folderIds
+                    folderIds = folderIds
                 )
-                recipeRepo.updateRecipe(updated, folders, isOwner = existing.ownerId == currentUserId).fold(
+                recipeRepo.updateRecipe(updated).fold(
                     onSuccess = {
                         _importState.value = ImportUiState()
                         _snackbarMessage.value = "Updated \"${updated.title}\""
@@ -569,15 +503,14 @@ class SimmerViewModel(
         val currentState = recipeStates.value[recipeId]
         val newFav = !(currentState?.favorite ?: false)
         viewModelScope.launch {
-            recipeRepo.toggleFavorite(currentUserId, recipeId, currentState, newFav)
+            recipeRepo.toggleFavorite(recipeId, newFav)
                 .onFailure { _snackbarMessage.value = "Could not update favorite" }
         }
     }
 
     fun recordViewed(recipeId: String) {
-        val currentState = recipeStates.value[recipeId]
         viewModelScope.launch {
-            recipeRepo.recordRecipeViewed(currentUserId, recipeId, currentState)
+            recipeRepo.recordRecipeViewed(recipeId)
         }
     }
 
@@ -587,9 +520,7 @@ class SimmerViewModel(
         if (index in current) current.remove(index) else current.add(index)
         viewModelScope.launch {
             recipeRepo.updateCookingProgress(
-                currentUserId,
-                recipeId,
-                currentState,
+                recipeId = recipeId,
                 checkedIngredients = current,
                 completedSteps = currentState?.completedSteps.orEmpty()
             )
@@ -602,9 +533,7 @@ class SimmerViewModel(
         if (index in current) current.remove(index) else current.add(index)
         viewModelScope.launch {
             recipeRepo.updateCookingProgress(
-                currentUserId,
-                recipeId,
-                currentState,
+                recipeId = recipeId,
                 checkedIngredients = currentState?.checkedIngredients.orEmpty(),
                 completedSteps = current
             )
@@ -612,12 +541,9 @@ class SimmerViewModel(
     }
 
     fun resetCookingProgress(recipeId: String) {
-        val currentState = recipeStates.value[recipeId]
         viewModelScope.launch {
             recipeRepo.updateCookingProgress(
-                currentUserId,
-                recipeId,
-                currentState,
+                recipeId = recipeId,
                 checkedIngredients = emptyList(),
                 completedSteps = emptyList()
             )
@@ -637,73 +563,50 @@ class SimmerViewModel(
         }
     }
 
-    fun shareRecipeLink(recipe: Recipe, onShareReady: (String) -> Unit) {
-        viewModelScope.launch {
-            recipeRepo.createSharedRecipeSnapshot(recipe).fold(
-                onSuccess = { shareId ->
-                    onShareReady("simmer://recipe/$shareId")
-                },
-                onFailure = {
-                    _snackbarMessage.value = it.localizedMessage ?: "Failed to generate share link"
+    fun formatRecipeShareText(
+        recipe: Recipe,
+        servings: Int = recipe.servings,
+        measurementSystem: String = userProfile.value?.measurementSystem ?: "metric"
+    ): String {
+        val baseServings = recipe.servings.coerceAtLeast(1)
+        val scaleFactor = servings.coerceAtLeast(1).toDouble() / baseServings.toDouble()
+        return buildString {
+            appendLine(recipe.title)
+            if (recipe.description.isNotBlank()) {
+                appendLine(recipe.description)
+            }
+            appendLine("Servings: $servings | Prep: ${RecipeMath.formatDuration(recipe.prepTimeMinutes)} | Cook: ${RecipeMath.formatDuration(recipe.cookTimeMinutes)}")
+            if (recipe.cookingTemperature.isNotBlank() && !recipe.cookingTemperature.equals("unspecified", ignoreCase = true)) {
+                appendLine("Temperature: ${recipe.cookingTemperature}")
+            }
+            if (recipe.ingredients.isNotEmpty()) {
+                appendLine()
+                appendLine("Ingredients:")
+                recipe.ingredients.forEach { ing ->
+                    val (qtyPrefix, name) = RecipeMath.scaleAndConvertIngredient(ing, scaleFactor, measurementSystem)
+                    val line = if (qtyPrefix.isNotBlank()) "$qtyPrefix $name" else name
+                    appendLine("- $line")
                 }
-            )
-        }
-    }
-
-    fun loadSharedRecipe(shareId: String) {
-        viewModelScope.launch {
-            recipeRepo.fetchSharedRecipe(shareId).fold(
-                onSuccess = { _sharedRecipePreview.value = it },
-                onFailure = { _snackbarMessage.value = it.localizedMessage ?: "Shared recipe not found" }
-            )
-        }
-    }
-
-    fun dismissSharedRecipePreview() {
-        _sharedRecipePreview.value = null
-    }
-
-    fun saveSharedRecipeToMyLibrary(snapshot: SharedRecipeSnapshot) {
-        val folders = (foldersState.value as? UiState.Success)?.data.orEmpty()
-        viewModelScope.launch {
-            val copy = Recipe(
-                ownerId = currentUserId,
-                title = snapshot.title,
-                description = snapshot.description,
-                imageUrl = snapshot.imageUrl,
-                sourceUrl = snapshot.sourceUrl,
-                sourcePlatform = snapshot.sourcePlatform,
-                creator = snapshot.creator,
-                prepTimeMinutes = snapshot.prepTimeMinutes,
-                cookTimeMinutes = snapshot.cookTimeMinutes,
-                totalTimeMinutes = snapshot.totalTimeMinutes,
-                servings = snapshot.servings,
-                difficulty = snapshot.difficulty,
-                cookingTemperature = snapshot.cookingTemperature,
-                nutritionSummary = snapshot.nutritionSummary,
-                ingredients = snapshot.ingredients,
-                instructions = snapshot.instructions,
-                categories = snapshot.categories,
-                tags = snapshot.tags
-            )
-            recipeRepo.saveNewRecipe(copy, folders).fold(
-                onSuccess = {
-                    _sharedRecipePreview.value = null
-                    _snackbarMessage.value = "Saved \"${snapshot.title}\" to your library"
-                },
-                onFailure = { _snackbarMessage.value = it.localizedMessage ?: "Failed to save recipe" }
-            )
-        }
+            }
+            if (recipe.instructions.isNotEmpty()) {
+                appendLine()
+                appendLine("Instructions:")
+                recipe.instructions.forEachIndexed { idx, step ->
+                    appendLine("${idx + 1}. $step")
+                }
+            }
+            if (recipe.sourceUrl.isNotBlank()) {
+                appendLine()
+                appendLine("Source: ${recipe.sourceUrl}")
+            }
+        }.trim()
     }
 
     // --- FOLDERS ---
 
     fun createFolder(name: String, description: String, coverImageUrl: String) {
-        val profile = userProfile.value
-        val displayName = profile?.name ?: Firebase.auth.currentUser?.displayName ?: "Chef"
-        val avatar = profile?.avatarUrl ?: Firebase.auth.currentUser?.photoUrl?.toString().orEmpty()
         viewModelScope.launch {
-            folderRepo.createFolder(name, description, coverImageUrl, displayName, avatar).fold(
+            folderRepo.createFolder(name, description, coverImageUrl).fold(
                 onSuccess = { _snackbarMessage.value = "Folder \"$name\" created" },
                 onFailure = { _snackbarMessage.value = it.localizedMessage ?: "Could not create folder" }
             )
@@ -720,10 +623,8 @@ class SimmerViewModel(
     }
 
     fun deleteFolder(folderId: String, onDeleted: () -> Unit) {
-        val recipes = (recipesState.value as? UiState.Success)?.data.orEmpty().filter { folderId in it.folderIds }
-        val folders = (foldersState.value as? UiState.Success)?.data.orEmpty()
         viewModelScope.launch {
-            folderRepo.deleteFolder(folderId, recipes, folders).fold(
+            folderRepo.deleteFolder(folderId).fold(
                 onSuccess = {
                     _snackbarMessage.value = "Folder deleted (recipes kept in library)"
                     onDeleted()
@@ -734,10 +635,8 @@ class SimmerViewModel(
     }
 
     fun addRecipesToFolder(recipeIds: List<String>, folder: Folder) {
-        val recipes = (recipesState.value as? UiState.Success)?.data.orEmpty().filter { it.id in recipeIds }
-        val folders = (foldersState.value as? UiState.Success)?.data.orEmpty()
         viewModelScope.launch {
-            folderRepo.assignRecipesToFolder(recipes, folder, folders).fold(
+            folderRepo.assignRecipesToFolder(recipeIds, folder.id).fold(
                 onSuccess = { _snackbarMessage.value = "Added to \"${folder.name}\"" },
                 onFailure = { _snackbarMessage.value = it.localizedMessage ?: "Could not add recipes" }
             )
@@ -745,9 +644,8 @@ class SimmerViewModel(
     }
 
     fun removeRecipeFromFolder(recipe: Recipe, folderId: String) {
-        val folders = (foldersState.value as? UiState.Success)?.data.orEmpty()
         viewModelScope.launch {
-            folderRepo.removeRecipeFromFolder(recipe, folderId, folders).fold(
+            folderRepo.removeRecipeFromFolder(recipe, folderId).fold(
                 onSuccess = { _snackbarMessage.value = "Removed from folder" },
                 onFailure = { _snackbarMessage.value = it.localizedMessage ?: "Could not remove recipe" }
             )
@@ -755,64 +653,10 @@ class SimmerViewModel(
     }
 
     fun moveRecipeBetweenFolders(recipe: Recipe, fromFolderId: String, toFolder: Folder) {
-        val folders = (foldersState.value as? UiState.Success)?.data.orEmpty()
         viewModelScope.launch {
-            folderRepo.moveRecipeBetweenFolders(recipe, fromFolderId, toFolder.id, folders).fold(
+            folderRepo.moveRecipeBetweenFolders(recipe, fromFolderId, toFolder.id).fold(
                 onSuccess = { _snackbarMessage.value = "Moved to \"${toFolder.name}\"" },
                 onFailure = { _snackbarMessage.value = it.localizedMessage ?: "Could not move recipe" }
-            )
-        }
-    }
-
-    fun createFolderInviteLink(folder: Folder, role: String, onInviteReady: (String) -> Unit) {
-        val ownerName = userProfile.value?.name ?: Firebase.auth.currentUser?.displayName ?: "Chef"
-        viewModelScope.launch {
-            folderRepo.createFolderInvite(folder, ownerName, role).fold(
-                onSuccess = { code -> onInviteReady(code) },
-                onFailure = { _snackbarMessage.value = it.localizedMessage ?: "Failed to create invite" }
-            )
-        }
-    }
-
-    fun joinFolderByCode(codeOrLink: String) {
-        val user = Firebase.auth.currentUser ?: return
-        val cleanCode = codeOrLink.trim().substringAfterLast("/").substringAfterLast("invite/")
-        viewModelScope.launch {
-            folderRepo.joinFolderByInvite(cleanCode, user).fold(
-                onSuccess = { folder ->
-                    _snackbarMessage.value = "Joined folder \"${folder.name}\""
-                },
-                onFailure = { _snackbarMessage.value = it.localizedMessage ?: "Could not join folder" }
-            )
-        }
-    }
-
-    fun updateFolderMemberRole(folder: Folder, memberId: String, role: String) {
-        viewModelScope.launch {
-            folderRepo.updateMemberRole(folder, memberId, role).fold(
-                onSuccess = { _snackbarMessage.value = "Updated member role to $role" },
-                onFailure = { _snackbarMessage.value = it.localizedMessage ?: "Failed to update role" }
-            )
-        }
-    }
-
-    fun removeFolderMember(folder: Folder, memberId: String) {
-        viewModelScope.launch {
-            folderRepo.removeFolderMember(folder, memberId).fold(
-                onSuccess = { _snackbarMessage.value = "Member removed" },
-                onFailure = { _snackbarMessage.value = it.localizedMessage ?: "Failed to remove member" }
-            )
-        }
-    }
-
-    fun leaveFolder(folder: Folder, onLeft: () -> Unit) {
-        viewModelScope.launch {
-            folderRepo.leaveFolder(folder).fold(
-                onSuccess = {
-                    _snackbarMessage.value = "Left \"${folder.name}\""
-                    onLeft()
-                },
-                onFailure = { _snackbarMessage.value = it.localizedMessage ?: "Failed to leave folder" }
             )
         }
     }
@@ -877,55 +721,29 @@ class SimmerViewModel(
     }
 
     fun toggleGroceryItem(item: GroceryItem) {
-        val listId = selectedGroceryListId.value ?: item.listId
         viewModelScope.launch {
-            groceryUserRepo.toggleGroceryItem(listId, item.id, !item.completed)
+            groceryUserRepo.toggleGroceryItem(item.id, !item.completed)
         }
     }
 
     fun updateGroceryItem(item: GroceryItem, name: String, quantity: Double?, unit: String, category: String) {
-        val listId = selectedGroceryListId.value ?: item.listId
         viewModelScope.launch {
-            groceryUserRepo.updateGroceryItem(listId, item.id, name, quantity, unit, category)
+            groceryUserRepo.updateGroceryItem(item.id, name, quantity, unit, category)
                 .onFailure { _snackbarMessage.value = it.localizedMessage ?: "Could not update item" }
         }
     }
 
     fun deleteGroceryItem(item: GroceryItem) {
-        val listId = selectedGroceryListId.value ?: item.listId
         viewModelScope.launch {
-            groceryUserRepo.deleteGroceryItem(listId, item.id)
+            groceryUserRepo.deleteGroceryItem(item.id)
         }
     }
 
     fun clearCompletedGroceryItems() {
         val listId = selectedGroceryListId.value ?: return
         viewModelScope.launch {
-            groceryUserRepo.clearCompletedGroceryItems(listId, activeGroceryItems.value)
+            groceryUserRepo.clearCompletedGroceryItems(listId)
                 .onSuccess { _snackbarMessage.value = "Cleared completed items" }
-        }
-    }
-
-    fun createGroceryInvite(list: GroceryList, onCodeReady: (String) -> Unit) {
-        val ownerName = userProfile.value?.name ?: Firebase.auth.currentUser?.displayName ?: "Chef"
-        viewModelScope.launch {
-            groceryUserRepo.createGroceryInvite(list, ownerName).fold(
-                onSuccess = { onCodeReady(it) },
-                onFailure = { _snackbarMessage.value = it.localizedMessage ?: "Failed to create invite" }
-            )
-        }
-    }
-
-    fun joinGroceryListByCode(codeOrLink: String) {
-        val clean = codeOrLink.trim().substringAfterLast("/").substringAfterLast("grocery/")
-        viewModelScope.launch {
-            groceryUserRepo.joinGroceryByInvite(clean).fold(
-                onSuccess = { list ->
-                    _selectedGroceryListId.value = list.id
-                    _snackbarMessage.value = "Joined grocery list \"${list.name}\""
-                },
-                onFailure = { _snackbarMessage.value = it.localizedMessage ?: "Could not join grocery list" }
-            )
         }
     }
 
@@ -934,13 +752,13 @@ class SimmerViewModel(
     fun recordSearchQuery(query: String) {
         val current = userProfile.value?.recentSearches.orEmpty()
         viewModelScope.launch {
-            groceryUserRepo.saveRecentSearch(currentUserId, current, query)
+            groceryUserRepo.saveRecentSearch(current, query)
         }
     }
 
     fun clearRecentSearches() {
         viewModelScope.launch {
-            groceryUserRepo.clearRecentSearches(currentUserId)
+            groceryUserRepo.clearRecentSearches()
         }
     }
 
@@ -954,7 +772,6 @@ class SimmerViewModel(
     ) {
         viewModelScope.launch {
             groceryUserRepo.updateUserProfile(
-                currentUserId,
                 name,
                 avatarUrl,
                 measurementSystem,
@@ -995,12 +812,18 @@ class SimmerViewModel(
         }
     }
 
-    fun deleteAccount(onComplete: () -> Unit) {
+    fun clearAllLocalData() {
         viewModelScope.launch {
-            val recipes = (recipesState.value as? UiState.Success)?.data.orEmpty()
-            recipes.filter { it.ownerId == currentUserId }.forEach { recipeRepo.deleteRecipe(it.id) }
-            groceryUserRepo.deleteUserData(currentUserId)
-            onComplete()
+            groceryUserRepo.clearAllLocalData().fold(
+                onSuccess = {
+                    _selectedGroceryListId.value = null
+                    _importState.value = ImportUiState()
+                    _snackbarMessage.value = "All local data cleared"
+                },
+                onFailure = {
+                    _snackbarMessage.value = it.localizedMessage ?: "Failed to clear data"
+                }
+            )
         }
     }
 }

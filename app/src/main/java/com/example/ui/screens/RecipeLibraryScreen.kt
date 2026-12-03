@@ -103,7 +103,7 @@ fun RecipeLibraryScreen(
                 "All" -> true
                 "Favorites" -> recipeStates[recipe.id]?.favorite == true
                 "Recently added" -> true
-                "Recently viewed" -> recipeStates[recipe.id]?.lastViewedAt != null
+                "Recently viewed" -> recipeStates[recipe.id]?.lastViewedAtMillis != null
                 else -> recipe.categories.any { it.equals(selectedFilter, ignoreCase = true) } ||
                     recipe.tags.any { it.equals(selectedFilter, ignoreCase = true) }
             }
@@ -111,15 +111,15 @@ fun RecipeLibraryScreen(
         }
 
         when (sortOption) {
-            RecipeSortOption.RECENTLY_ADDED -> base.sortedByDescending { it.createdAt?.seconds ?: 0L }
-            RecipeSortOption.OLDEST -> base.sortedBy { it.createdAt?.seconds ?: Long.MAX_VALUE }
+            RecipeSortOption.RECENTLY_ADDED -> base.sortedByDescending { it.createdAtMillis }
+            RecipeSortOption.OLDEST -> base.sortedBy { if (it.createdAtMillis > 0L) it.createdAtMillis else Long.MAX_VALUE }
             RecipeSortOption.ALPHABETICAL -> base.sortedBy { it.title.lowercase() }
             RecipeSortOption.COOKING_TIME -> base.sortedBy {
                 val t = if (it.totalTimeMinutes > 0) it.totalTimeMinutes else it.cookTimeMinutes
                 if (t > 0) t else Int.MAX_VALUE
             }
             RecipeSortOption.RECENTLY_VIEWED -> base.sortedByDescending {
-                recipeStates[it.id]?.lastViewedAt?.seconds ?: 0L
+                recipeStates[it.id]?.lastViewedAtMillis ?: 0L
             }
         }
     }

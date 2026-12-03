@@ -1,8 +1,5 @@
 package com.example.ui.screens
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -24,18 +21,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.ExitToApp
 import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.CheckBoxOutlineBlank
-import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.People
-import androidx.compose.material.icons.outlined.PersonRemove
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
@@ -46,7 +39,6 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -59,7 +51,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -71,7 +62,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.example.model.Folder
-import com.example.model.FolderMember
 import com.example.model.Recipe
 import com.example.model.RecipeUserState
 import com.example.ui.components.RecipeListCard
@@ -84,22 +74,14 @@ fun FolderDetailScreen(
     allFolders: List<Folder>,
     allRecipes: List<Recipe>,
     recipeStates: Map<String, RecipeUserState>,
-    members: List<FolderMember>,
-    currentUserId: String,
     onBack: () -> Unit,
-    onObserveMembers: (String) -> Unit,
     onOpenRecipe: (String) -> Unit,
     onToggleFavorite: (String) -> Unit,
     onUpdateFolder: (String, String, String, String) -> Unit,
     onDeleteFolder: (String) -> Unit,
     onAddRecipesToFolder: (List<String>, Folder) -> Unit,
     onRemoveRecipeFromFolder: (Recipe, String) -> Unit,
-    onMoveRecipeBetweenFolders: (Recipe, String, Folder) -> Unit,
-    onCreateInvite: (Folder, String, (String) -> Unit) -> Unit,
-    onUpdateMemberRole: (Folder, String, String) -> Unit,
-    onRemoveMember: (Folder, String) -> Unit,
-    onLeaveFolder: (Folder) -> Unit,
-    onShowMessage: (String) -> Unit
+    onMoveRecipeBetweenFolders: (Recipe, String, Folder) -> Unit
 ) {
     if (folder == null) {
         Scaffold(
@@ -121,13 +103,7 @@ fun FolderDetailScreen(
         return
     }
 
-    LaunchedEffect(folder.id) {
-        onObserveMembers(folder.id)
-    }
-
     val context = LocalContext.current
-    val isOwner = folder.ownerId == currentUserId
-    val canEditFolder = isOwner || currentUserId in folder.editorUids
 
     var searchQuery by remember { mutableStateOf("") }
     var sortAlphabetical by remember { mutableStateOf(false) }
@@ -137,10 +113,8 @@ fun FolderDetailScreen(
 
     var showEditDialog by remember { mutableStateOf(false) }
     var showAddRecipesDialog by remember { mutableStateOf(false) }
-    var showShareMembersDialog by remember { mutableStateOf(false) }
     var showMoveTargetDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
-    var generatedInviteCode by remember { mutableStateOf<String?>(null) }
 
     val folderRecipes = remember(allRecipes, folder.id, searchQuery, sortAlphabetical) {
         val q = searchQuery.trim().lowercase()
@@ -149,11 +123,11 @@ fun FolderDetailScreen(
                 (q.isBlank() || r.title.lowercase().contains(q) || r.ingredients.any { it.name.lowercase().contains(q) })
         }
         if (sortAlphabetical) list.sortedBy { it.title.lowercase() }
-        else list.sortedByDescending { it.createdAt?.seconds ?: 0L }
+        else list.sortedByDescending { it.createdAtMillis }
     }
 
-    val availableToAdd = remember(allRecipes, folder.id, currentUserId) {
-        allRecipes.filter { it.ownerId == currentUserId && folder.id !in it.folderIds }
+    val availableToAdd = remember(allRecipes, folder.id) {
+        allRecipes.filter { folder.id !in it.folderIds }
     }
 
     Scaffold(
@@ -183,7 +157,7 @@ fun FolderDetailScreen(
                             IconButton(
                                 onClick = {
                                     folderRecipes
-                                        .filter { it.id in selectedRecipeIds && it.ownerId == currentUserId }
+                                        .filter { it.id in selectedRecipeIds }
                                         .forEach { onRemoveRecipeFromFolder(it, folder.id) }
                                     selectedRecipeIds.clear()
                                     multiSelectMode = false
@@ -200,24 +174,41 @@ fun FolderDetailScreen(
                         IconButton(onClick = { sortAlphabetical = !sortAlphabetical }) {
                             Icon(Icons.AutoMirrored.Outlined.Sort, contentDescription = "Sort")
                         }
-                        IconButton(onClick = { showShareMembersDialog = true }) {
-                            Icon(Icons.Outlined.People, contentDescription = "Sharing & members")
+                        if (folderRecipes.isNotEmpty()) {
+                            IconButton(
+                                onClick = {
+                                    val summary = buildString {
+                                        appendLine("${folder.name} (${folderRecipes.size} recipes)")
+                                        if (folder.description.isNotBlank()) appendLine(folder.description)
+                                        appendLine()
+                                        folderRecipes.forEachIndexed { idx, r ->
+                                            appendLine("${idx + 1}. ${r.title}${if (r.sourceUrl.isNotBlank()) " — ${r.sourceUrl}" else ""}")
+                                        }
+                                    }.trim()
+                                    val send = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_SUBJECT, folder.name)
+                                        putExtra(Intent.EXTRA_TEXT, summary)
+                                    }
+                                    context.startActivity(Intent.createChooser(send, "Share folder recipes"))
+                                }
+                            ) {
+                                Icon(Icons.Outlined.Share, contentDescription = "Share folder list")
+                            }
                         }
                         Box {
                             IconButton(onClick = { menuExpanded = true }) {
                                 Icon(Icons.Outlined.MoreVert, contentDescription = "Folder options")
                             }
                             DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                                if (canEditFolder) {
-                                    DropdownMenuItem(
-                                        text = { Text("Rename & edit folder") },
-                                        leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
-                                        onClick = {
-                                            menuExpanded = false
-                                            showEditDialog = true
-                                        }
-                                    )
-                                }
+                                DropdownMenuItem(
+                                    text = { Text("Rename & edit folder") },
+                                    leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        showEditDialog = true
+                                    }
+                                )
                                 if (availableToAdd.isNotEmpty()) {
                                     DropdownMenuItem(
                                         text = { Text("Add recipes") },
@@ -238,30 +229,16 @@ fun FolderDetailScreen(
                                         }
                                     )
                                 }
-                                if (!isOwner) {
-                                    DropdownMenuItem(
-                                        text = { Text("Leave folder", color = MaterialTheme.colorScheme.error) },
-                                        leadingIcon = {
-                                            Icon(Icons.AutoMirrored.Outlined.ExitToApp, contentDescription = null, tint = MaterialTheme.colorScheme.error)
-                                        },
-                                        onClick = {
-                                            menuExpanded = false
-                                            onLeaveFolder(folder)
-                                        }
-                                    )
-                                }
-                                if (isOwner) {
-                                    DropdownMenuItem(
-                                        text = { Text("Delete folder", color = MaterialTheme.colorScheme.error) },
-                                        leadingIcon = {
-                                            Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error)
-                                        },
-                                        onClick = {
-                                            menuExpanded = false
-                                            showDeleteConfirm = true
-                                        }
-                                    )
-                                }
+                                DropdownMenuItem(
+                                    text = { Text("Delete folder", color = MaterialTheme.colorScheme.error) },
+                                    leadingIcon = {
+                                        Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        showDeleteConfirm = true
+                                    }
+                                )
                             }
                         }
                     }
@@ -295,26 +272,7 @@ fun FolderDetailScreen(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(folder.name, style = MaterialTheme.typography.headlineSmall)
-                                if (folder.shared || folder.memberUids.size > 1) {
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = MaterialTheme.colorScheme.primaryContainer
-                                    ) {
-                                        Text(
-                                            text = "Shared • ${folder.memberUids.size}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                        )
-                                    }
-                                }
-                            }
+                            Text(folder.name, style = MaterialTheme.typography.headlineSmall)
                             if (folder.description.isNotBlank()) {
                                 Text(
                                     text = folder.description,
@@ -322,11 +280,11 @@ fun FolderDetailScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.padding(top = 4.dp)
-                            ) {
-                                if (availableToAdd.isNotEmpty()) {
+                            if (availableToAdd.isNotEmpty()) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.padding(top = 4.dp)
+                                ) {
                                     OutlinedButton(
                                         onClick = { showAddRecipesDialog = true },
                                         shape = RoundedCornerShape(12.dp)
@@ -335,14 +293,6 @@ fun FolderDetailScreen(
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Text("Add recipes")
                                     }
-                                }
-                                OutlinedButton(
-                                    onClick = { showShareMembersDialog = true },
-                                    shape = RoundedCornerShape(12.dp)
-                                ) {
-                                    Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Share")
                                 }
                             }
                         }
@@ -517,7 +467,7 @@ fun FolderDetailScreen(
                         Surface(
                             onClick = {
                                 folderRecipes
-                                    .filter { it.id in selectedRecipeIds && it.ownerId == currentUserId }
+                                    .filter { it.id in selectedRecipeIds }
                                     .forEach { onMoveRecipeBetweenFolders(it, folder.id, target) }
                                 selectedRecipeIds.clear()
                                 multiSelectMode = false
@@ -538,136 +488,6 @@ fun FolderDetailScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showMoveTargetDialog = false }) { Text("Cancel") }
-            }
-        )
-    }
-
-    if (showShareMembersDialog) {
-        var inviteRole by remember { mutableStateOf("viewer") }
-        AlertDialog(
-            onDismissRequest = {
-                showShareMembersDialog = false
-                generatedInviteCode = null
-            },
-            title = { Text("Share & Members") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (isOwner) {
-                        Text("Invite link permission", style = MaterialTheme.typography.labelLarge)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(
-                                selected = inviteRole == "viewer",
-                                onClick = { inviteRole = "viewer" },
-                                label = { Text("Read-only") }
-                            )
-                            FilterChip(
-                                selected = inviteRole == "editor",
-                                onClick = { inviteRole = "editor" },
-                                label = { Text("Can edit") }
-                            )
-                        }
-                        Button(
-                            onClick = {
-                                onCreateInvite(folder, inviteRole) { code ->
-                                    generatedInviteCode = code
-                                }
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Generate invite link")
-                        }
-                        if (!generatedInviteCode.isNullOrBlank()) {
-                            val link = "simmer://invite/$generatedInviteCode"
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = link,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    IconButton(
-                                        onClick = {
-                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                            cm?.setPrimaryClip(ClipData.newPlainText("Folder invite", link))
-                                            onShowMessage("Invite link copied")
-                                        }
-                                    ) {
-                                        Icon(Icons.Outlined.ContentCopy, contentDescription = "Copy invite")
-                                    }
-                                    IconButton(
-                                        onClick = {
-                                            val send = Intent(Intent.ACTION_SEND).apply {
-                                                type = "text/plain"
-                                                putExtra(Intent.EXTRA_TEXT, "Join my recipe folder \"${folder.name}\" on Simmer:\n$link")
-                                            }
-                                            context.startActivity(Intent.createChooser(send, "Share folder invite"))
-                                        }
-                                    ) {
-                                        Icon(Icons.Outlined.Share, contentDescription = "Share invite")
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    Text("Members (${members.size.coerceAtLeast(folder.memberUids.size)})", style = MaterialTheme.typography.titleSmall)
-                    if (members.isEmpty()) {
-                        Text(
-                            text = if (isOwner) "You (Owner)" else "Shared collection",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    } else {
-                        members.forEach { member ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(member.displayName, style = MaterialTheme.typography.bodyMedium)
-                                    Text(
-                                        text = member.role.replaceFirstChar { it.uppercase() },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                                if (isOwner && member.userId != folder.ownerId) {
-                                    Row {
-                                        TextButton(
-                                            onClick = {
-                                                val nextRole = if (member.role == "editor") "viewer" else "editor"
-                                                onUpdateMemberRole(folder, member.userId, nextRole)
-                                            }
-                                        ) {
-                                            Text(if (member.role == "editor") "Set Viewer" else "Set Editor")
-                                        }
-                                        IconButton(onClick = { onRemoveMember(folder, member.userId) }) {
-                                            Icon(Icons.Outlined.PersonRemove, contentDescription = "Remove member")
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showShareMembersDialog = false
-                        generatedInviteCode = null
-                    }
-                ) { Text("Done") }
             }
         )
     }

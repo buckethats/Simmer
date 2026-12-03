@@ -9,10 +9,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -55,22 +53,16 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -82,14 +74,12 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import com.example.auth.AuthScreen
-import com.example.auth.signOut
 import com.example.data.FolderRepository
 import com.example.data.GroceryAndUserRepository
 import com.example.data.RecipeRepository
+import com.example.data.local.SimmerDatabase
 import com.example.firebase.configureAppCheck
 import com.example.model.UiState
-import com.example.ui.components.SharedRecipePreviewDialog
 import com.example.ui.screens.CookingModeScreen
 import com.example.ui.screens.FolderDetailScreen
 import com.example.ui.screens.FoldersScreen
@@ -103,17 +93,10 @@ import com.example.ui.screens.SearchScreen
 import com.example.ui.theme.SimmerTheme
 import com.example.util.RecipeMath
 import com.example.viewmodel.SimmerViewModel
-import com.google.firebase.Firebase
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.auth
-import com.google.firebase.firestore.FirebaseFirestore
 
 sealed interface PendingIntentAction {
     data class ShareText(val url: String, val caption: String) : PendingIntentAction
     data class ShareImage(val uri: Uri) : PendingIntentAction
-    data class OpenSharedRecipe(val shareId: String) : PendingIntentAction
-    data class JoinFolderInvite(val code: String) : PendingIntentAction
-    data class JoinGroceryInvite(val code: String) : PendingIntentAction
 }
 
 private data class TopNavItem(
@@ -137,58 +120,42 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Initialize Firebase App Check before any Compose or ViewModel touches Firebase.
+        // Initialize Firebase App Check for Firebase AI Logic before Compose/ViewModel runs.
         configureAppCheck(this, intent)
         enableEdgeToEdge()
         pendingAction = parseIncomingIntent(intent)
 
         setContent {
-            var currentUserId by remember { mutableStateOf(Firebase.auth.currentUser?.uid) }
-
-            DisposableEffect(Unit) {
-                val listener = FirebaseAuth.AuthStateListener { auth ->
-                    currentUserId = auth.currentUser?.uid
+            val appContext = applicationContext
+            val viewModel: SimmerViewModel = viewModel(
+                factory = viewModelFactory {
+                    initializer {
+                        val db = SimmerDatabase.getInstance(appContext)
+                        SimmerViewModel(
+                            recipeRepo = RecipeRepository(
+                                recipeDao = db.recipeDao(),
+                                importJobDao = db.importJobDao()
+                            ),
+                            folderRepo = FolderRepository(
+                                folderDao = db.folderDao(),
+                                recipeDao = db.recipeDao()
+                            ),
+                            groceryUserRepo = GroceryAndUserRepository(
+                                userProfileDao = db.userProfileDao(),
+                                groceryDao = db.groceryDao(),
+                                recipeDao = db.recipeDao(),
+                                folderDao = db.folderDao(),
+                                importJobDao = db.importJobDao()
+                            )
+                        )
+                    }
                 }
-                Firebase.auth.addAuthStateListener(listener)
-                onDispose { Firebase.auth.removeAuthStateListener(listener) }
-            }
-
-            val uid = currentUserId
-            if (uid == null) {
-                SimmerTheme {
-                    AuthScreen(
-                        onAuthSuccess = {
-                            currentUserId = Firebase.auth.currentUser?.uid
-                        }
-                    )
-                }
-            } else {
-                key(uid) {
-                    val appContext = applicationContext
-                    val viewModel: SimmerViewModel = viewModel(
-                        key = uid,
-                        factory = viewModelFactory {
-                            initializer {
-                                val db = FirebaseFirestore.getInstance(
-                                    appContext.getString(R.string.firestore_database_id)
-                                )
-                                SimmerViewModel(
-                                    currentUserId = uid,
-                                    recipeRepo = RecipeRepository(db),
-                                    folderRepo = FolderRepository(db),
-                                    groceryUserRepo = GroceryAndUserRepository(db)
-                                )
-                            }
-                        }
-                    )
-                    SimmerAppShell(
-                        currentUserId = uid,
-                        viewModel = viewModel,
-                        pendingAction = pendingAction,
-                        onConsumePendingAction = { pendingAction = null }
-                    )
-                }
-            }
+            )
+            SimmerAppShell(
+                viewModel = viewModel,
+                pendingAction = pendingAction,
+                onConsumePendingAction = { pendingAction = null }
+            )
         }
     }
 
@@ -228,21 +195,10 @@ class MainActivity : ComponentActivity() {
             }
 
             Intent.ACTION_VIEW -> {
-                val data = intent.data ?: return null
-                if (data.scheme == "simmer") {
-                    val id = data.lastPathSegment.orEmpty()
-                    when (data.host) {
-                        "recipe" -> if (id.isNotBlank()) PendingIntentAction.OpenSharedRecipe(id) else null
-                        "invite" -> if (id.isNotBlank()) PendingIntentAction.JoinFolderInvite(id) else null
-                        "grocery" -> if (id.isNotBlank()) PendingIntentAction.JoinGroceryInvite(id) else null
-                        else -> null
-                    }
-                } else {
-                    val url = data.toString()
-                    if (url.startsWith("http://") || url.startsWith("https://")) {
-                        PendingIntentAction.ShareText(url = url, caption = "")
-                    } else null
-                }
+                val url = intent.data?.toString().orEmpty()
+                if (url.startsWith("http://") || url.startsWith("https://")) {
+                    PendingIntentAction.ShareText(url = url, caption = "")
+                } else null
             }
 
             else -> null
@@ -252,15 +208,10 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun SimmerAppShell(
-    currentUserId: String,
     viewModel: SimmerViewModel,
     pendingAction: PendingIntentAction?,
     onConsumePendingAction: () -> Unit
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
-
     val userProfile by viewModel.userProfile.collectAsStateWithLifecycle()
     val recipesState by viewModel.recipesState.collectAsStateWithLifecycle()
     val recipeStates by viewModel.recipeStates.collectAsStateWithLifecycle()
@@ -268,10 +219,8 @@ private fun SimmerAppShell(
     val groceryListsState by viewModel.groceryListsState.collectAsStateWithLifecycle()
     val selectedGroceryListId by viewModel.selectedGroceryListId.collectAsStateWithLifecycle()
     val activeGroceryItems by viewModel.activeGroceryItems.collectAsStateWithLifecycle()
-    val activeFolderMembers by viewModel.activeFolderMembers.collectAsStateWithLifecycle()
     val importState by viewModel.importState.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
-    val sharedRecipePreview by viewModel.sharedRecipePreview.collectAsStateWithLifecycle()
 
     val allRecipes = (recipesState as? UiState.Success)?.data.orEmpty()
     val allFolders = (foldersState as? UiState.Success)?.data.orEmpty()
@@ -305,23 +254,6 @@ private fun SimmerAppShell(
                 viewModel.clearImportDraft()
                 pendingSharedImageUri = action.uri
                 navController.navigate("import") { launchSingleTop = true }
-                onConsumePendingAction()
-            }
-
-            is PendingIntentAction.OpenSharedRecipe -> {
-                viewModel.loadSharedRecipe(action.shareId)
-                onConsumePendingAction()
-            }
-
-            is PendingIntentAction.JoinFolderInvite -> {
-                viewModel.joinFolderByCode(action.code)
-                navController.navigate("folders") { launchSingleTop = true }
-                onConsumePendingAction()
-            }
-
-            is PendingIntentAction.JoinGroceryInvite -> {
-                viewModel.joinGroceryListByCode(action.code)
-                navController.navigate("grocery") { launchSingleTop = true }
                 onConsumePendingAction()
             }
 
@@ -536,7 +468,6 @@ private fun SimmerAppShell(
                                     showCreateDialogInitially = openCreateFolderDialog,
                                     onCreateDialogHandled = { openCreateFolderDialog = false },
                                     onCreateFolder = viewModel::createFolder,
-                                    onJoinFolderByCode = viewModel::joinFolderByCode,
                                     onOpenFolder = { id -> navController.navigate("folder/$id") }
                                 )
                             }
@@ -554,8 +485,6 @@ private fun SimmerAppShell(
                                     onToggleItem = viewModel::toggleGroceryItem,
                                     onDeleteItem = viewModel::deleteGroceryItem,
                                     onClearCompleted = viewModel::clearCompletedGroceryItems,
-                                    onCreateInvite = viewModel::createGroceryInvite,
-                                    onJoinByCode = viewModel::joinGroceryListByCode,
                                     onShowMessage = viewModel::showMessage
                                 )
                             }
@@ -568,12 +497,7 @@ private fun SimmerAppShell(
                                     recipeStates = recipeStates,
                                     onUpdateSettings = viewModel::updateProfileSettings,
                                     onExportRecipes = viewModel::exportRecipesText,
-                                    onDeleteAccount = {
-                                        viewModel.deleteAccount {
-                                            signOut(credentialManager, scope)
-                                        }
-                                    },
-                                    onSignOut = { signOut(credentialManager, scope) }
+                                    onClearAllData = viewModel::clearAllLocalData
                                 )
                             }
 
@@ -647,7 +571,6 @@ private fun SimmerAppShell(
                                 RecipeDetailScreen(
                                     recipe = recipe,
                                     userState = recipeStates[recipeId],
-                                    currentUserId = currentUserId,
                                     defaultMeasurementSystem = userProfile?.measurementSystem ?: "metric",
                                     folders = allFolders,
                                     onBack = { navController.popBackStack() },
@@ -672,7 +595,7 @@ private fun SimmerAppShell(
                                     onMoveToFolder = { rec, folder ->
                                         viewModel.addRecipesToFolder(listOf(rec.id), folder)
                                     },
-                                    onShareRecipeLink = viewModel::shareRecipeLink,
+                                    onFormatShareText = viewModel::formatRecipeShareText,
                                     onShowMessage = viewModel::showMessage
                                 )
                             }
@@ -711,10 +634,7 @@ private fun SimmerAppShell(
                                     allFolders = allFolders,
                                     allRecipes = allRecipes,
                                     recipeStates = recipeStates,
-                                    members = activeFolderMembers,
-                                    currentUserId = currentUserId,
                                     onBack = { navController.popBackStack() },
-                                    onObserveMembers = viewModel::observeMembersForFolder,
                                     onOpenRecipe = { id -> navController.navigate("recipe/$id") },
                                     onToggleFavorite = viewModel::toggleFavorite,
                                     onUpdateFolder = viewModel::updateFolder,
@@ -725,29 +645,12 @@ private fun SimmerAppShell(
                                     },
                                     onAddRecipesToFolder = viewModel::addRecipesToFolder,
                                     onRemoveRecipeFromFolder = viewModel::removeRecipeFromFolder,
-                                    onMoveRecipeBetweenFolders = viewModel::moveRecipeBetweenFolders,
-                                    onCreateInvite = viewModel::createFolderInviteLink,
-                                    onUpdateMemberRole = viewModel::updateFolderMemberRole,
-                                    onRemoveMember = viewModel::removeFolderMember,
-                                    onLeaveFolder = { f ->
-                                        viewModel.leaveFolder(f) {
-                                            navController.popBackStack()
-                                        }
-                                    },
-                                    onShowMessage = viewModel::showMessage
+                                    onMoveRecipeBetweenFolders = viewModel::moveRecipeBetweenFolders
                                 )
                             }
                         }
                     }
                 }
-            }
-
-            sharedRecipePreview?.let { snapshot ->
-                SharedRecipePreviewDialog(
-                    snapshot = snapshot,
-                    onSaveToCookbook = { viewModel.saveSharedRecipeToMyLibrary(snapshot) },
-                    onDismiss = viewModel::dismissSharedRecipePreview
-                )
             }
         }
     }

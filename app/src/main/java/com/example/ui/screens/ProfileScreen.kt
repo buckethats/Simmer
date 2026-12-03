@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Download
@@ -59,8 +58,6 @@ import com.example.model.Folder
 import com.example.model.Recipe
 import com.example.model.RecipeUserState
 import com.example.model.UserProfile
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -78,18 +75,11 @@ fun ProfileScreen(
         notificationsEnabled: Boolean
     ) -> Unit,
     onExportRecipes: () -> String,
-    onDeleteAccount: () -> Unit,
-    onSignOut: () -> Unit
+    onClearAllData: () -> Unit
 ) {
     val context = LocalContext.current
-    val firebaseUser = Firebase.auth.currentUser
-    val displayName = userProfile?.name?.ifBlank { null }
-        ?: firebaseUser?.displayName?.ifBlank { null }
-        ?: "Home Cook"
-    val email = userProfile?.email?.ifBlank { null }
-        ?: firebaseUser?.email.orEmpty()
-    val avatarUrl = userProfile?.avatarUrl?.ifBlank { null }
-        ?: firebaseUser?.photoUrl?.toString().orEmpty()
+    val displayName = userProfile?.name?.ifBlank { null } ?: "Home Cook"
+    val avatarUrl = userProfile?.avatarUrl.orEmpty()
     val measurementSystem = userProfile?.measurementSystem ?: "metric"
     val themeMode = userProfile?.themeMode ?: "system"
     val language = userProfile?.language ?: "English"
@@ -102,7 +92,7 @@ fun ProfileScreen(
     var showEditProfileDialog by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
     var showPrivacyDialog by remember { mutableStateOf(false) }
-    var showDeleteAccountDialog by remember { mutableStateOf(false) }
+    var showClearDataDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier
@@ -146,13 +136,11 @@ fun ProfileScreen(
                                 style = MaterialTheme.typography.headlineSmall,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
-                            if (email.isNotBlank()) {
-                                Text(
-                                    text = email,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                            Text(
+                                text = "Saved on this device",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                         OutlinedButton(
                             onClick = { showEditProfileDialog = true },
@@ -287,7 +275,7 @@ fun ProfileScreen(
                             Column {
                                 Text("Notifications", style = MaterialTheme.typography.titleSmall)
                                 Text(
-                                    text = "Shared folder & grocery list updates",
+                                    text = "Cooking timers & local reminders",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -304,10 +292,10 @@ fun ProfileScreen(
             }
         }
 
-        // Data & Account Actions
+        // Cookbook & Local Data Actions
         item {
             Text(
-                text = "Cookbook & Account",
+                text = "Cookbook & Storage",
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onBackground
             )
@@ -337,30 +325,20 @@ fun ProfileScreen(
 
                     SettingsRowItem(
                         icon = Icons.Outlined.PrivacyTip,
-                        title = "Privacy & data storage",
-                        subtitle = "How Simmer stores recipes and processes links",
+                        title = "Privacy & local storage",
+                        subtitle = "All data stays on this phone and clears on uninstall",
                         onClick = { showPrivacyDialog = true }
                     )
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline)
 
                     SettingsRowItem(
-                        icon = Icons.AutoMirrored.Outlined.Logout,
-                        title = "Sign out",
-                        subtitle = "Sign out of your Google account on this device",
-                        onClick = onSignOut,
-                        testTag = "sign_out_button"
-                    )
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-
-                    SettingsRowItem(
                         icon = Icons.Outlined.DeleteForever,
-                        title = "Delete account data",
-                        subtitle = "Permanently erase your cookbook and profile",
+                        title = "Clear all local data",
+                        subtitle = "Erase all saved recipes, folders, and grocery lists",
                         tintError = true,
-                        onClick = { showDeleteAccountDialog = true },
-                        testTag = "delete_account_button"
+                        onClick = { showClearDataDialog = true },
+                        testTag = "clear_local_data_button"
                     )
                 }
             }
@@ -452,10 +430,10 @@ fun ProfileScreen(
     if (showPrivacyDialog) {
         AlertDialog(
             onDismissRequest = { showPrivacyDialog = false },
-            title = { Text("Privacy & data storage") },
+            title = { Text("Privacy & local storage") },
             text = {
                 Text(
-                    text = "Your recipes, folders, and grocery lists are stored privately in your authenticated Google Cloud Firestore account. Recipes and folders are only visible to others if you explicitly generate a share link or invite collaborators. Shared links and captions you import are processed securely to structure ingredients and instructions without inventing missing measurements.",
+                    text = "No account or sign-in is required. All of your recipes, folders, grocery lists, and preferences are stored strictly locally on this device. If you uninstall Simmer or clear all local data, everything stored on the device will be permanently removed. When you import a recipe, links, captions, or screenshots are analyzed to extract structured ingredients and instructions.",
                     style = MaterialTheme.typography.bodyMedium
                 )
             },
@@ -465,26 +443,26 @@ fun ProfileScreen(
         )
     }
 
-    if (showDeleteAccountDialog) {
+    if (showClearDataDialog) {
         AlertDialog(
-            onDismissRequest = { showDeleteAccountDialog = false },
-            title = { Text("Delete account data?") },
+            onDismissRequest = { showClearDataDialog = false },
+            title = { Text("Clear all local data?") },
             text = {
-                Text("This permanently deletes your owned recipes and profile preferences from Simmer and signs you out. Shared folder copies owned by others are unaffected.")
+                Text("This permanently erases all recipes, folders, grocery lists, and preferences saved on this device. You can export your recipes as text first if you want a backup.")
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        showDeleteAccountDialog = false
-                        onDeleteAccount()
+                        showClearDataDialog = false
+                        onClearAllData()
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
                 ) {
-                    Text("Delete")
+                    Text("Clear data")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteAccountDialog = false }) { Text("Cancel") }
+                TextButton(onClick = { showClearDataDialog = false }) { Text("Cancel") }
             }
         )
     }

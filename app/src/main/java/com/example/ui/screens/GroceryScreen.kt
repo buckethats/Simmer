@@ -29,7 +29,6 @@ import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.GroupAdd
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.ShoppingBag
 import androidx.compose.material3.AlertDialog
@@ -79,8 +78,6 @@ fun GroceryScreen(
     onToggleItem: (GroceryItem) -> Unit,
     onDeleteItem: (GroceryItem) -> Unit,
     onClearCompleted: () -> Unit,
-    onCreateInvite: (GroceryList, (String) -> Unit) -> Unit,
-    onJoinByCode: (String) -> Unit,
     onShowMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -92,8 +89,6 @@ fun GroceryScreen(
     var showAddItemDialog by remember { mutableStateOf(false) }
     var editingItem by remember { mutableStateOf<GroceryItem?>(null) }
     var showShareDialog by remember { mutableStateOf(false) }
-    var showJoinDialog by remember { mutableStateOf(false) }
-    var generatedCode by remember { mutableStateOf<String?>(null) }
 
     val groupedItems = remember(items) {
         val order = RecipeMath.GROCERY_CATEGORIES
@@ -125,9 +120,6 @@ fun GroceryScreen(
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                IconButton(onClick = { showJoinDialog = true }) {
-                    Icon(Icons.Outlined.GroupAdd, contentDescription = "Join shared list")
-                }
                 if (activeList != null) {
                     IconButton(onClick = { showShareDialog = true }) {
                         Icon(Icons.Outlined.Share, contentDescription = "Share list")
@@ -458,104 +450,67 @@ fun GroceryScreen(
     }
 
     if (showShareDialog && activeList != null) {
+        val textSummary = remember(activeList, items) {
+            buildString {
+                appendLine("${activeList.name}:")
+                val remaining = items.filter { !it.completed }
+                if (remaining.isEmpty()) {
+                    appendLine("(No remaining items)")
+                } else {
+                    remaining.forEach { i ->
+                        val qty = if (i.quantitySpecified && i.quantity != null) {
+                            "${RecipeMath.formatQuantity(i.quantity)} ${i.unit}".trim()
+                        } else ""
+                        appendLine("- ${if (qty.isNotBlank()) "$qty " else ""}${i.name}")
+                    }
+                }
+            }.trim()
+        }
         AlertDialog(
-            onDismissRequest = {
-                showShareDialog = false
-                generatedCode = null
-            },
+            onDismissRequest = { showShareDialog = false },
             title = { Text("Share \"${activeList.name}\"") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Collaborate in real time or send the list as text.")
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = {
-                                val textSummary = buildString {
-                                    appendLine("${activeList.name}:")
-                                    items.filter { !it.completed }.forEach { i ->
-                                        val qty = if (i.quantitySpecified && i.quantity != null) {
-                                            "${RecipeMath.formatQuantity(i.quantity)} ${i.unit}".trim()
-                                        } else ""
-                                        appendLine("- ${if (qty.isNotBlank()) "$qty " else ""}${i.name}")
-                                    }
-                                }
-                                val send = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_TEXT, textSummary)
-                                }
-                                context.startActivity(Intent.createChooser(send, "Share grocery list"))
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) { Text("Send text") }
-
-                        Button(
-                            onClick = {
-                                onCreateInvite(activeList) { code -> generatedCode = code }
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) { Text("Live invite") }
-                    }
-                    if (!generatedCode.isNullOrBlank()) {
-                        val link = "simmer://grocery/$generatedCode"
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(link, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                                IconButton(
-                                    onClick = {
-                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                        cm?.setPrimaryClip(ClipData.newPlainText("Grocery invite", link))
-                                        onShowMessage("Invite link copied")
-                                    }
-                                ) { Icon(Icons.Outlined.ContentCopy, contentDescription = "Copy") }
-                            }
-                        }
+                    Text("Send your remaining grocery items via messages or copy them to the clipboard.")
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = textSummary,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(12.dp)
+                        )
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    showShareDialog = false
-                    generatedCode = null
-                }) { Text("Done") }
-            }
-        )
-    }
-
-    if (showJoinDialog) {
-        var code by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showJoinDialog = false },
-            title = { Text("Join grocery list") },
-            text = {
-                OutlinedTextField(
-                    value = code,
-                    onValueChange = { code = it },
-                    label = { Text("Invite code or simmer://grocery/...") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
-            confirmButton = {
                 Button(
                     onClick = {
-                        if (code.isNotBlank()) {
-                            onJoinByCode(code)
-                            showJoinDialog = false
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, activeList.name)
+                            putExtra(Intent.EXTRA_TEXT, textSummary)
                         }
-                    },
-                    enabled = code.isNotBlank()
-                ) { Text("Join") }
+                        context.startActivity(Intent.createChooser(send, "Share grocery list"))
+                        showShareDialog = false
+                    }
+                ) { Text("Send text") }
             },
             dismissButton = {
-                TextButton(onClick = { showJoinDialog = false }) { Text("Cancel") }
+                TextButton(
+                    onClick = {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        cm?.setPrimaryClip(ClipData.newPlainText(activeList.name, textSummary))
+                        onShowMessage("Grocery list copied")
+                        showShareDialog = false
+                    }
+                ) {
+                    Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Copy")
+                }
             }
         )
     }

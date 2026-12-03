@@ -23,17 +23,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.GroupAdd
-import androidx.compose.material.icons.outlined.People
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -52,6 +48,7 @@ import com.example.model.Recipe
 import com.example.model.UiState
 import com.example.ui.components.SimmerFolderCover
 import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 @Composable
@@ -61,11 +58,9 @@ fun FoldersScreen(
     showCreateDialogInitially: Boolean = false,
     onCreateDialogHandled: () -> Unit = {},
     onCreateFolder: (String, String, String) -> Unit,
-    onJoinFolderByCode: (String) -> Unit,
     onOpenFolder: (String) -> Unit
 ) {
     var showCreateDialog by remember(showCreateDialogInitially) { mutableStateOf(showCreateDialogInitially) }
-    var showJoinDialog by remember { mutableStateOf(false) }
 
     val folders = (foldersState as? UiState.Success)?.data.orEmpty()
     val dateFmt = remember { SimpleDateFormat("MMM d, yyyy", Locale.getDefault()) }
@@ -96,27 +91,15 @@ fun FoldersScreen(
                 )
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = { showJoinDialog = true },
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    modifier = Modifier.testTag("join_folder_button")
-                ) {
-                    Icon(Icons.Outlined.GroupAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Join")
-                }
-                Button(
-                    onClick = { showCreateDialog = true },
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                    modifier = Modifier.testTag("create_folder_button")
-                ) {
-                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("New")
-                }
+            Button(
+                onClick = { showCreateDialog = true },
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                modifier = Modifier.testTag("create_folder_button")
+            ) {
+                Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("New")
             }
         }
 
@@ -141,7 +124,7 @@ fun FoldersScreen(
                     )
                     Text("Organize your recipes", style = MaterialTheme.typography.titleLarge)
                     Text(
-                        text = "Create folders for Weeknight Dinners, Breakfast, Desserts, or invite family to collaborate.",
+                        text = "Create folders for Weeknight Dinners, Breakfast, Desserts, or seasonal favorites.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -164,7 +147,9 @@ fun FoldersScreen(
             ) {
                 items(folders, key = { it.id }) { folder ->
                     val count = recipes.count { folder.id in it.folderIds }
-                    val createdLabel = folder.createdAt?.toDate()?.let { dateFmt.format(it) }.orEmpty()
+                    val createdLabel = if (folder.createdAtMillis > 0L) {
+                        dateFmt.format(Date(folder.createdAtMillis))
+                    } else ""
                     Card(
                         onClick = { onOpenFolder(folder.id) },
                         shape = RoundedCornerShape(20.dp),
@@ -186,33 +171,12 @@ fun FoldersScreen(
                                 modifier = Modifier.padding(12.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = folder.name,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    if (folder.shared || folder.memberUids.size > 1) {
-                                        Surface(
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = MaterialTheme.colorScheme.primaryContainer
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.People,
-                                                contentDescription = "Shared folder",
-                                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                                modifier = Modifier
-                                                    .padding(4.dp)
-                                                    .size(14.dp)
-                                            )
-                                        }
-                                    }
-                                }
+                                Text(
+                                    text = folder.name,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                                 Text(
                                     text = "$count ${if (count == 1) "recipe" else "recipes"}",
                                     style = MaterialTheme.typography.bodySmall,
@@ -295,46 +259,6 @@ fun FoldersScreen(
                 ) {
                     Text("Cancel")
                 }
-            }
-        )
-    }
-
-    if (showJoinDialog) {
-        var code by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showJoinDialog = false },
-            title = { Text("Join shared folder") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Paste an invitation code or simmer://invite/... link shared with you.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    OutlinedTextField(
-                        value = code,
-                        onValueChange = { code = it },
-                        label = { Text("Invite code or link") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        if (code.isNotBlank()) {
-                            onJoinFolderByCode(code)
-                            showJoinDialog = false
-                        }
-                    },
-                    enabled = code.isNotBlank()
-                ) {
-                    Text("Join")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showJoinDialog = false }) { Text("Cancel") }
             }
         )
     }

@@ -20,17 +20,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.AccessTime
 import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.outlined.People
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -38,7 +32,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -49,14 +42,12 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.model.Folder
 import com.example.model.Recipe
-import com.example.model.SharedRecipeSnapshot
 import com.example.util.RecipeMath
 
 @Composable
@@ -329,27 +320,13 @@ fun FolderCarouselCard(
                 modifier = Modifier.padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = folder.name,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (folder.shared || folder.memberUids.size > 1) {
-                        Icon(
-                            imageVector = Icons.Outlined.People,
-                            contentDescription = "Shared folder",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(15.dp)
-                        )
-                    }
-                }
+                Text(
+                    text = folder.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
                 Text(
                     text = "$count ${if (count == 1) "recipe" else "recipes"}",
                     style = MaterialTheme.typography.bodySmall,
@@ -358,72 +335,4 @@ fun FolderCarouselCard(
             }
         }
     }
-}
-
-@Composable
-fun SharedRecipePreviewDialog(
-    snapshot: SharedRecipeSnapshot,
-    onSaveToCookbook: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = snapshot.title,
-                style = MaterialTheme.typography.headlineSmall
-            )
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                SimmerRecipeImage(
-                    imageUrl = snapshot.imageUrl,
-                    contentDescription = snapshot.title,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(4f / 3f)
-                        .clip(RoundedCornerShape(14.dp))
-                )
-                if (snapshot.description.isNotBlank()) {
-                    Text(
-                        text = snapshot.description,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Text(
-                    text = "${snapshot.ingredients.size} ingredients • ${snapshot.instructions.size} steps • ${snapshot.servings} servings",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                if (snapshot.ingredients.isNotEmpty()) {
-                    Text("Ingredients", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
-                    snapshot.ingredients.take(6).forEach { ing ->
-                        val prefix = if (ing.quantitySpecified && ing.quantity != null) {
-                            listOf(RecipeMath.formatQuantity(ing.quantity), ing.unit).filter { it.isNotBlank() }.joinToString(" ")
-                        } else ""
-                        Text(
-                            text = "• ${if (prefix.isNotBlank()) "$prefix " else ""}${ing.name}",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(onClick = onSaveToCookbook) {
-                Text("Save to Cookbook")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Close")
-            }
-        }
-    )
 }

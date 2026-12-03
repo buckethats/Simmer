@@ -1,114 +1,62 @@
 package com.example.data
 
-import android.content.Context
-import com.example.R
-import com.example.model.GroceryInvite
+import com.example.data.local.FolderDao
+import com.example.data.local.GroceryDao
+import com.example.data.local.GroceryItemEntity
+import com.example.data.local.GroceryListEntity
+import com.example.data.local.ImportJobDao
+import com.example.data.local.LocalJsonCodec
+import com.example.data.local.LocalUserProfileEntity
+import com.example.data.local.RecipeDao
+import com.example.data.local.UserProfileDao
 import com.example.model.GroceryItem
 import com.example.model.GroceryList
 import com.example.model.Ingredient
 import com.example.model.UserProfile
 import com.example.util.RecipeMath
-import com.google.firebase.Firebase
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.auth
-import com.google.firebase.firestore.DocumentSnapshot
-import com.google.firebase.firestore.FieldValue
-import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.FirebaseFirestoreException
-import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.emitAll
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.tasks.await
 import java.util.UUID
 
 class GroceryAndUserRepository(
-    private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val userProfileDao: UserProfileDao,
+    private val groceryDao: GroceryDao,
+    private val recipeDao: RecipeDao,
+    private val folderDao: FolderDao,
+    private val importJobDao: ImportJobDao
 ) {
-    constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        )
-    )
+    fun observeUserProfile(): Flow<UserProfile?> =
+        userProfileDao.observeProfile().map { it?.toDomain() }
 
-    private fun requireUserId(): String {
-        return auth.currentUser?.uid
-            ?: throw IllegalStateException("User must be signed in with Google before accessing data.")
-    }
-
-    // --- USER PROFILE & SETTINGS ---
-
-    fun observeUserProfile(userId: String): Flow<UserProfile?> = flow {
-        require(userId.isNotBlank())
-        val path = "users/$userId"
-        emitAll(
-            db.document(path)
-                .snapshots()
-                .map { snap ->
-                    if (snap.exists()) {
-                        snap.toObject(
-                            UserProfile::class.java,
-                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                        )
-                    } else null
-                }
-                .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    val toLog = firestoreError ?: (error as? Exception)
-                    if (toLog != null && auth.currentUser?.uid == userId) {
-                        handleFirestoreError(toLog, OperationType.GET, path)
-                    }
-                    throw error
-                }
-        )
-    }
-
-    suspend fun ensureUserProfile(user: FirebaseUser): Result<Unit> {
-        val docPath = "users/${user.uid}"
+    suspend fun ensureUserProfile(): Result<Unit> {
         return try {
-            val uid = requireUserId()
-            check(uid == user.uid)
-            val docRef = db.document(docPath)
-            val snap = docRef.get().await()
-            if (!snap.exists()) {
-                val displayName = (user.displayName?.takeIf { it.isNotBlank() }
-                    ?: user.email?.substringBefore("@")
-                    ?: "Chef").take(80)
-                val payload = mutableMapOf<String, Any>(
-                    "userId" to uid,
-                    "name" to displayName,
-                    "email" to user.email.orEmpty().take(160),
-                    "measurementSystem" to "metric",
-                    "themeMode" to "system",
-                    "language" to "English",
-                    "notificationsEnabled" to true,
-                    "recentSearches" to emptyList<String>(),
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
+            if (userProfileDao.getProfile() == null) {
+                val now = System.currentTimeMillis()
+                userProfileDao.upsert(
+                    LocalUserProfileEntity(
+                        id = "local_user",
+                        name = "Home Cook",
+                        avatarUrl = "",
+                        measurementSystem = "metric",
+                        themeMode = "system",
+                        language = "English",
+                        notificationsEnabled = true,
+                        recentSearchesJson = "[]",
+                        createdAtMillis = now,
+                        updatedAtMillis = now
+                    )
                 )
-                val avatar = user.photoUrl?.toString().orEmpty()
-                if (avatar.isNotBlank()) payload["avatarUrl"] = avatar.take(500)
-                docRef.set(payload).await()
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, docPath)
             Result.failure(e)
         }
     }
 
     suspend fun updateUserProfile(
-        userId: String,
         name: String,
         avatarUrl: String,
         measurementSystem: String,
@@ -116,202 +64,137 @@ class GroceryAndUserRepository(
         language: String,
         notificationsEnabled: Boolean
     ): Result<Unit> {
-        val docPath = "users/$userId"
         return try {
-            val uid = requireUserId()
-            check(uid == userId)
-            val cleanName = name.trim().take(80).ifBlank { "Chef" }
+            val now = System.currentTimeMillis()
+            val existing = userProfileDao.getProfile()
+            val cleanName = name.trim().take(80).ifBlank { "Home Cook" }
             val cleanMeasure = if (measurementSystem == "imperial") "imperial" else "metric"
             val cleanTheme = themeMode.takeIf { it in listOf("system", "light", "dark") } ?: "system"
-            db.document(docPath).update(
-                mapOf(
-                    "name" to cleanName,
-                    "avatarUrl" to avatarUrl.trim().take(500),
-                    "measurementSystem" to cleanMeasure,
-                    "themeMode" to cleanTheme,
-                    "language" to language.trim().take(40).ifBlank { "English" },
-                    "notificationsEnabled" to notificationsEnabled,
-                    "updatedAt" to FieldValue.serverTimestamp()
+            userProfileDao.upsert(
+                LocalUserProfileEntity(
+                    id = "local_user",
+                    name = cleanName,
+                    avatarUrl = avatarUrl.trim().take(500),
+                    measurementSystem = cleanMeasure,
+                    themeMode = cleanTheme,
+                    language = language.trim().take(40).ifBlank { "English" },
+                    notificationsEnabled = notificationsEnabled,
+                    recentSearchesJson = existing?.recentSearchesJson ?: "[]",
+                    createdAtMillis = existing?.createdAtMillis ?: now,
+                    updatedAtMillis = now
                 )
-            ).await()
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, docPath)
             Result.failure(e)
         }
     }
 
-    suspend fun saveRecentSearch(userId: String, current: List<String>, query: String): Result<Unit> {
+    suspend fun saveRecentSearch(current: List<String>, query: String): Result<Unit> {
         val clean = query.trim().take(60)
         if (clean.isBlank()) return Result.success(Unit)
-        val docPath = "users/$userId"
         return try {
-            val uid = requireUserId()
-            check(uid == userId)
+            val existing = userProfileDao.getProfile() ?: run {
+                ensureUserProfile()
+                userProfileDao.getProfile()
+            } ?: return Result.success(Unit)
             val updated = (listOf(clean) + current.filter { !it.equals(clean, ignoreCase = true) }).take(10)
-            db.document(docPath).update(
-                mapOf(
-                    "recentSearches" to updated,
-                    "updatedAt" to FieldValue.serverTimestamp()
+            userProfileDao.upsert(
+                existing.copy(
+                    recentSearchesJson = LocalJsonCodec.encodeStringList(updated),
+                    updatedAtMillis = System.currentTimeMillis()
                 )
-            ).await()
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, docPath)
             Result.failure(e)
         }
     }
 
-    suspend fun clearRecentSearches(userId: String): Result<Unit> {
-        val docPath = "users/$userId"
+    suspend fun clearRecentSearches(): Result<Unit> {
         return try {
-            val uid = requireUserId()
-            check(uid == userId)
-            db.document(docPath).update(
-                mapOf(
-                    "recentSearches" to emptyList<String>(),
-                    "updatedAt" to FieldValue.serverTimestamp()
+            val existing = userProfileDao.getProfile() ?: return Result.success(Unit)
+            userProfileDao.upsert(
+                existing.copy(
+                    recentSearchesJson = "[]",
+                    updatedAtMillis = System.currentTimeMillis()
                 )
-            ).await()
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, docPath)
             Result.failure(e)
         }
     }
 
-    suspend fun deleteUserData(userId: String): Result<Unit> {
+    suspend fun clearAllLocalData(): Result<Unit> {
         return try {
-            val uid = requireUserId()
-            check(uid == userId)
-            db.collection("users").document(uid).delete().await()
+            groceryDao.deleteAllItems()
+            groceryDao.deleteAllLists()
+            recipeDao.deleteAll()
+            folderDao.deleteAll()
+            importJobDao.deleteAll()
+            userProfileDao.deleteAll()
+            ensureUserProfile()
+            createGroceryList("Weekly Groceries")
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.DELETE, "users/$userId")
             Result.failure(e)
         }
     }
 
     // --- GROCERY LISTS & ITEMS ---
 
-    fun observeGroceryLists(userId: String): Flow<List<GroceryList>> = flow {
-        require(userId.isNotBlank())
-        val path = "grocery_lists"
-        emitAll(
-            db.collection(path)
-                .whereArrayContains("memberUids", userId)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(
-                        GroceryList::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).sortedBy { it.createdAt?.seconds ?: Long.MAX_VALUE }
-                }
-                .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    val toLog = firestoreError ?: (error as? Exception)
-                    if (toLog != null && auth.currentUser?.uid == userId) {
-                        handleFirestoreError(toLog, OperationType.LIST, path)
-                    }
-                    throw error
-                }
-        )
-    }
+    fun observeGroceryLists(): Flow<List<GroceryList>> =
+        groceryDao.observeLists().map { entities -> entities.map { it.toDomain() } }
 
-    fun observeGroceryItems(listId: String, userId: String): Flow<List<GroceryItem>> = flow {
-        require(listId.isNotBlank() && userId.isNotBlank())
-        val path = "grocery_lists/$listId/items"
-        emitAll(
-            db.collection("grocery_lists").document(listId).collection("items")
-                .whereArrayContains("memberUids", userId)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(
-                        GroceryItem::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).sortedWith(compareBy<GroceryItem> { it.completed }.thenBy { it.name.lowercase() })
-                }
-                .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    val toLog = firestoreError ?: (error as? Exception)
-                    if (toLog != null && auth.currentUser?.uid == userId) {
-                        handleFirestoreError(toLog, OperationType.LIST, path)
-                    }
-                    throw error
-                }
-        )
-    }
+    fun observeGroceryItems(listId: String): Flow<List<GroceryItem>> =
+        groceryDao.observeItems(listId).map { entities -> entities.map { it.toDomain() } }
 
     suspend fun createGroceryList(name: String): Result<String> {
-        var docPath = "grocery_lists"
         return try {
-            val uid = requireUserId()
             val cleanName = name.trim().take(80).ifBlank { "Groceries" }
-            val ref = db.collection("grocery_lists").document()
-            docPath = ref.path
-            ref.set(
-                mapOf(
-                    "ownerId" to uid,
-                    "name" to cleanName,
-                    "memberUids" to listOf(uid),
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
+            val now = System.currentTimeMillis()
+            val id = "lst_" + UUID.randomUUID().toString().replace("-", "").take(12)
+            groceryDao.upsertList(
+                GroceryListEntity(
+                    id = id,
+                    name = cleanName,
+                    createdAtMillis = now,
+                    updatedAtMillis = now
                 )
-            ).await()
-            Result.success(ref.id)
+            )
+            Result.success(id)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, docPath)
             Result.failure(e)
         }
     }
 
     suspend fun renameGroceryList(listId: String, name: String): Result<Unit> {
-        val docPath = "grocery_lists/$listId"
         return try {
-            requireUserId()
             val cleanName = name.trim().take(80)
-            require(cleanName.isNotBlank())
-            db.document(docPath).update(
-                mapOf(
-                    "name" to cleanName,
-                    "updatedAt" to FieldValue.serverTimestamp()
+            require(cleanName.isNotBlank()) { "List name cannot be empty" }
+            val existing = groceryDao.getListById(listId)
+                ?: return Result.failure(IllegalArgumentException("List not found"))
+            groceryDao.upsertList(
+                existing.copy(
+                    name = cleanName,
+                    updatedAtMillis = System.currentTimeMillis()
                 )
-            ).await()
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, docPath)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun deleteGroceryList(listId: String): Result<Unit> {
-        val docPath = "grocery_lists/$listId"
-        return try {
-            requireUserId()
-            db.document(docPath).delete().await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.DELETE, docPath)
             Result.failure(e)
         }
     }
@@ -324,44 +207,36 @@ class GroceryAndUserRepository(
         category: String,
         sourceRecipeTitle: String = ""
     ): Result<Unit> {
-        val docPath = "grocery_lists/${list.id}/items"
         return try {
-            val uid = requireUserId()
             val cleanName = name.trim().take(120)
             require(cleanName.isNotBlank()) { "Item name cannot be blank" }
             val cleanCat = category.takeIf { it in RecipeMath.GROCERY_CATEGORIES }
                 ?: RecipeMath.inferGroceryCategory(cleanName)
             val qtySpecified = quantity != null && quantity > 0.0
-            val payload = mutableMapOf<String, Any>(
-                "listId" to list.id,
-                "ownerId" to uid,
-                "memberUids" to list.memberUids.take(50),
-                "name" to cleanName,
-                "quantitySpecified" to qtySpecified,
-                "unit" to unit.trim().take(40),
-                "category" to cleanCat,
-                "completed" to false,
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp()
+            val now = System.currentTimeMillis()
+            groceryDao.upsertItem(
+                GroceryItemEntity(
+                    id = "itm_" + UUID.randomUUID().toString().replace("-", "").take(12),
+                    listId = list.id,
+                    name = cleanName,
+                    quantity = if (qtySpecified) quantity else null,
+                    quantitySpecified = qtySpecified,
+                    unit = unit.trim().take(40),
+                    category = cleanCat,
+                    completed = false,
+                    sourceRecipeTitle = sourceRecipeTitle.take(160),
+                    createdAtMillis = now,
+                    updatedAtMillis = now
+                )
             )
-            if (qtySpecified && quantity != null) payload["quantity"] = quantity
-            if (sourceRecipeTitle.isNotBlank()) payload["sourceRecipeTitle"] = sourceRecipeTitle.take(160)
-
-            db.collection("grocery_lists").document(list.id).collection("items")
-                .document().set(payload).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, docPath)
             Result.failure(e)
         }
     }
 
-    /**
-     * Smart grocery list merge: combines compatible duplicate ingredients (same normalized name + compatible unit),
-     * keeps uncertain/incompatible units separate, and preserves quantities and categories.
-     */
     suspend fun addIngredientsToGroceryList(
         list: GroceryList,
         recipeTitle: String,
@@ -369,11 +244,9 @@ class GroceryAndUserRepository(
         existingItems: List<GroceryItem>
     ): Result<Int> {
         return try {
-            val uid = requireUserId()
-            val itemsCol = db.collection("grocery_lists").document(list.id).collection("items")
             var addedOrMerged = 0
-
             val workingExisting = existingItems.filter { !it.completed }.toMutableList()
+            val now = System.currentTimeMillis()
 
             for (ing in ingredients) {
                 val ingName = ing.name.trim().take(120)
@@ -395,53 +268,38 @@ class GroceryAndUserRepository(
                     val match = workingExisting[matchIndex]
                     if (match.quantitySpecified && ing.quantitySpecified && match.quantity != null && ing.quantity != null) {
                         val combinedQty = match.quantity + ing.quantity
-                        itemsCol.document(match.id).update(
-                            mapOf(
-                                "quantity" to combinedQty,
-                                "updatedAt" to FieldValue.serverTimestamp()
+                        val existingEntity = groceryDao.getItemById(match.id)
+                        if (existingEntity != null) {
+                            groceryDao.upsertItem(
+                                existingEntity.copy(
+                                    quantity = combinedQty,
+                                    updatedAtMillis = now
+                                )
                             )
-                        ).await()
+                        }
                         workingExisting[matchIndex] = match.copy(quantity = combinedQty)
                     }
-                    // If both are unspecified, keeping the single item avoids duplicate noise
                     addedOrMerged++
                 } else {
                     val cleanCat = ing.category.takeIf { it in RecipeMath.GROCERY_CATEGORIES }
                         ?: RecipeMath.inferGroceryCategory(ingName)
                     val qtySpecified = ing.quantitySpecified && ing.quantity != null && ing.quantity > 0.0
-                    val payload = mutableMapOf<String, Any>(
-                        "listId" to list.id,
-                        "ownerId" to uid,
-                        "memberUids" to list.memberUids.take(50),
-                        "name" to ingName,
-                        "quantitySpecified" to qtySpecified,
-                        "unit" to ing.unit.trim().take(40),
-                        "category" to cleanCat,
-                        "completed" to false,
-                        "sourceRecipeTitle" to recipeTitle.take(160),
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
+                    val id = "itm_" + UUID.randomUUID().toString().replace("-", "").take(12)
+                    val entity = GroceryItemEntity(
+                        id = id,
+                        listId = list.id,
+                        name = ingName,
+                        quantity = if (qtySpecified) ing.quantity else null,
+                        quantitySpecified = qtySpecified,
+                        unit = ing.unit.trim().take(40),
+                        category = cleanCat,
+                        completed = false,
+                        sourceRecipeTitle = recipeTitle.take(160),
+                        createdAtMillis = now,
+                        updatedAtMillis = now
                     )
-                    if (qtySpecified && ing.quantity != null) {
-                        payload["quantity"] = ing.quantity
-                    }
-                    val docRef = itemsCol.document()
-                    docRef.set(payload).await()
-                    workingExisting.add(
-                        GroceryItem(
-                            id = docRef.id,
-                            listId = list.id,
-                            ownerId = uid,
-                            memberUids = list.memberUids,
-                            name = ingName,
-                            quantity = ing.quantity,
-                            quantitySpecified = qtySpecified,
-                            unit = ing.unit.trim(),
-                            category = cleanCat,
-                            completed = false,
-                            sourceRecipeTitle = recipeTitle
-                        )
-                    )
+                    groceryDao.upsertItem(entity)
+                    workingExisting.add(entity.toDomain())
                     addedOrMerged++
                 }
             }
@@ -449,7 +307,6 @@ class GroceryAndUserRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, "grocery_lists/${list.id}/items")
             Result.failure(e)
         }
     }
@@ -465,148 +322,66 @@ class GroceryAndUserRepository(
         return existingUnit == incomingUnit
     }
 
-    suspend fun toggleGroceryItem(listId: String, itemId: String, completed: Boolean): Result<Unit> {
-        val docPath = "grocery_lists/$listId/items/$itemId"
+    suspend fun toggleGroceryItem(itemId: String, completed: Boolean): Result<Unit> {
         return try {
-            requireUserId()
-            db.document(docPath).update(
-                mapOf(
-                    "completed" to completed,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            groceryDao.updateItemCompleted(itemId, completed, System.currentTimeMillis())
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, docPath)
             Result.failure(e)
         }
     }
 
     suspend fun updateGroceryItem(
-        listId: String,
         itemId: String,
         name: String,
         quantity: Double?,
         unit: String,
         category: String
     ): Result<Unit> {
-        val docPath = "grocery_lists/$listId/items/$itemId"
         return try {
-            requireUserId()
             val cleanName = name.trim().take(120)
             require(cleanName.isNotBlank())
+            val existing = groceryDao.getItemById(itemId)
+                ?: return Result.failure(IllegalArgumentException("Item not found"))
             val qtySpecified = quantity != null && quantity > 0.0
-            val updateMap = mutableMapOf<String, Any>(
-                "name" to cleanName,
-                "quantitySpecified" to qtySpecified,
-                "unit" to unit.trim().take(40),
-                "category" to (category.takeIf { it in RecipeMath.GROCERY_CATEGORIES } ?: "Other"),
-                "updatedAt" to FieldValue.serverTimestamp()
+            groceryDao.upsertItem(
+                existing.copy(
+                    name = cleanName,
+                    quantity = if (qtySpecified) quantity else null,
+                    quantitySpecified = qtySpecified,
+                    unit = unit.trim().take(40),
+                    category = category.takeIf { it in RecipeMath.GROCERY_CATEGORIES } ?: "Other",
+                    updatedAtMillis = System.currentTimeMillis()
+                )
             )
-            if (qtySpecified && quantity != null) {
-                updateMap["quantity"] = quantity
-            }
-            db.document(docPath).update(updateMap).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, docPath)
             Result.failure(e)
         }
     }
 
-    suspend fun deleteGroceryItem(listId: String, itemId: String): Result<Unit> {
-        val docPath = "grocery_lists/$listId/items/$itemId"
+    suspend fun deleteGroceryItem(itemId: String): Result<Unit> {
         return try {
-            requireUserId()
-            db.document(docPath).delete().await()
+            groceryDao.deleteItemById(itemId)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.DELETE, docPath)
             Result.failure(e)
         }
     }
 
-    suspend fun clearCompletedGroceryItems(listId: String, items: List<GroceryItem>): Result<Unit> {
+    suspend fun clearCompletedGroceryItems(listId: String): Result<Unit> {
         return try {
-            requireUserId()
-            items.filter { it.completed }.forEach { item ->
-                db.collection("grocery_lists").document(listId)
-                    .collection("items").document(item.id).delete().await()
-            }
+            groceryDao.clearCompletedItems(listId)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.DELETE, "grocery_lists/$listId/items")
-            Result.failure(e)
-        }
-    }
-
-    suspend fun createGroceryInvite(list: GroceryList, ownerName: String): Result<String> {
-        val code = "grc_" + UUID.randomUUID().toString().replace("-", "").take(10)
-        val docPath = "grocery_invites/$code"
-        return try {
-            val uid = requireUserId()
-            check(list.ownerId == uid)
-            db.document(docPath).set(
-                mapOf(
-                    "listId" to list.id,
-                    "listName" to list.name.take(80),
-                    "ownerId" to uid,
-                    "ownerName" to ownerName.ifBlank { "Chef" }.take(80),
-                    "active" to true,
-                    "createdAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-            db.collection("grocery_lists").document(list.id).update(
-                mapOf(
-                    "lastInviteCode" to code,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-            Result.success(code)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, docPath)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun joinGroceryByInvite(inviteCode: String): Result<GroceryList> {
-        val cleanCode = inviteCode.trim()
-        val invitePath = "grocery_invites/$cleanCode"
-        return try {
-            val uid = requireUserId()
-            val snap = db.document(invitePath).get().await()
-            val invite = snap.toObject(GroceryInvite::class.java)
-                ?: return Result.failure(IllegalArgumentException("Grocery list invite not found."))
-            if (!invite.active) {
-                return Result.failure(IllegalStateException("This grocery invite is no longer active."))
-            }
-            val listRef = db.collection("grocery_lists").document(invite.listId)
-            listRef.update(
-                mapOf(
-                    "memberUids" to FieldValue.arrayUnion(uid),
-                    "lastInviteCode" to cleanCode,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-            val joined = listRef.get().await().toObject(
-                GroceryList::class.java,
-                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-            ) ?: return Result.failure(IllegalStateException("Unable to open grocery list."))
-            Result.success(joined)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, invitePath)
             Result.failure(e)
         }
     }
