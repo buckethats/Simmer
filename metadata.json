@@ -1,0 +1,6 @@
+{
+  "name": "Simmer",
+  "description": "Minimalist mobile recipe organizer to import, extract, organize, share, and shop recipes from social media and the web.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<resources>
+    <string name="firestore_database_id" translatable="false">ai-studio-android-simmer-65f94b39-ed1f-4e90-8319-df40f606a571</string>
+    <string name="recaptcha_site_key" translatable="false">6LeX5j0uAAAAABtqG7bpd5I8jOKLxe4cS0a8j8lK</string>
+</resources>

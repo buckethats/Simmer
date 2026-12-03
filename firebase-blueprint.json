@@ -1,0 +1,256 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user profile, measurement preferences, and recent search history.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the user." },
+        "name": { "type": "string", "description": "Display name." },
+        "email": { "type": "string", "description": "User email address (private)." },
+        "avatarUrl": { "type": "string", "description": "Optional avatar photo URL." },
+        "measurementSystem": { "type": "string", "enum": ["metric", "imperial"] },
+        "themeMode": { "type": "string", "enum": ["system", "light", "dark"] },
+        "language": { "type": "string", "description": "Preferred UI language." },
+        "notificationsEnabled": { "type": "boolean" },
+        "recentSearches": { "type": "array", "description": "Up to 10 recent search queries." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "measurementSystem", "themeMode", "language", "notificationsEnabled", "recentSearches", "createdAt", "updatedAt"]
+    },
+    "Recipe": {
+      "title": "Recipe",
+      "description": "Extracted or manually authored recipe with structured ingredients, steps, and sharing ACL.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "description": "Creator Firebase Auth UID." },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "imageUrl": { "type": "string" },
+        "sourceUrl": { "type": "string" },
+        "sourcePlatform": { "type": "string", "enum": ["tiktok", "instagram", "youtube", "pinterest", "facebook", "website", "screenshot", "manual"] },
+        "creator": { "type": "string" },
+        "prepTimeMinutes": { "type": "integer" },
+        "cookTimeMinutes": { "type": "integer" },
+        "totalTimeMinutes": { "type": "integer" },
+        "servings": { "type": "integer" },
+        "difficulty": { "type": "string", "enum": ["easy", "medium", "hard", "unspecified"] },
+        "cookingTemperature": { "type": "string" },
+        "nutritionSummary": { "type": "string" },
+        "ingredients": { "type": "array", "description": "Structured ingredient maps (name, quantity, unit, category, quantitySpecified)." },
+        "instructions": { "type": "array", "description": "Ordered cooking instruction strings." },
+        "categories": { "type": "array", "description": "Meal categories such as Breakfast, Dinner, Vegetarian." },
+        "tags": { "type": "array", "description": "Searchable tags." },
+        "folderIds": { "type": "array", "description": "IDs of folders containing this recipe." },
+        "viewerUids": { "type": "array", "description": "Denormalized UIDs permitted to view this recipe." },
+        "editorUids": { "type": "array", "description": "Denormalized UIDs permitted to edit this recipe." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "sourcePlatform", "servings", "difficulty", "ingredients", "instructions", "categories", "tags", "folderIds", "viewerUids", "editorUids", "createdAt", "updatedAt"]
+    },
+    "RecipeUserState": {
+      "title": "RecipeUserState",
+      "description": "Per-user favorite flag, view history timestamp, and cooking progress for a recipe.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "recipeId": { "type": "string" },
+        "favorite": { "type": "boolean" },
+        "checkedIngredients": { "type": "array" },
+        "completedSteps": { "type": "array" },
+        "lastViewedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "recipeId", "favorite", "checkedIngredients", "completedSteps", "updatedAt"]
+    },
+    "SharedRecipeSnapshot": {
+      "title": "SharedRecipeSnapshot",
+      "description": "Explicitly published read-only recipe snapshot accessible via share link.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "recipeId": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "imageUrl": { "type": "string" },
+        "sourceUrl": { "type": "string" },
+        "sourcePlatform": { "type": "string" },
+        "creator": { "type": "string" },
+        "prepTimeMinutes": { "type": "integer" },
+        "cookTimeMinutes": { "type": "integer" },
+        "totalTimeMinutes": { "type": "integer" },
+        "servings": { "type": "integer" },
+        "difficulty": { "type": "string" },
+        "cookingTemperature": { "type": "string" },
+        "nutritionSummary": { "type": "string" },
+        "ingredients": { "type": "array" },
+        "instructions": { "type": "array" },
+        "categories": { "type": "array" },
+        "tags": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "recipeId", "title", "sourcePlatform", "servings", "difficulty", "ingredients", "instructions", "createdAt"]
+    },
+    "Folder": {
+      "title": "Folder",
+      "description": "Recipe collection folder supporting multi-user sharing and role-based permissions.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "coverImageUrl": { "type": "string" },
+        "shared": { "type": "boolean" },
+        "memberUids": { "type": "array" },
+        "editorUids": { "type": "array" },
+        "lastInviteCode": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "shared", "memberUids", "editorUids", "createdAt", "updatedAt"]
+    },
+    "FolderMember": {
+      "title": "FolderMember",
+      "description": "Member entry inside a folder with display name and role.",
+      "type": "object",
+      "properties": {
+        "folderId": { "type": "string" },
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "avatarUrl": { "type": "string" },
+        "role": { "type": "string", "enum": ["owner", "editor", "viewer"] },
+        "memberUids": { "type": "array" },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["folderId", "userId", "displayName", "role", "memberUids", "joinedAt"]
+    },
+    "FolderInvite": {
+      "title": "FolderInvite",
+      "description": "Shareable invitation code granting editor or viewer access to a folder.",
+      "type": "object",
+      "properties": {
+        "folderId": { "type": "string" },
+        "folderName": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "ownerName": { "type": "string" },
+        "defaultRole": { "type": "string", "enum": ["editor", "viewer"] },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["folderId", "folderName", "ownerId", "ownerName", "defaultRole", "active", "createdAt"]
+    },
+    "GroceryList": {
+      "title": "GroceryList",
+      "description": "Collaborative shopping list.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "name": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "lastInviteCode": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "memberUids", "createdAt", "updatedAt"]
+    },
+    "GroceryItem": {
+      "title": "GroceryItem",
+      "description": "Categorized grocery item inside a grocery list.",
+      "type": "object",
+      "properties": {
+        "listId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "name": { "type": "string" },
+        "quantity": { "type": "number" },
+        "quantitySpecified": { "type": "boolean" },
+        "unit": { "type": "string" },
+        "category": { "type": "string" },
+        "completed": { "type": "boolean" },
+        "sourceRecipeTitle": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["listId", "ownerId", "memberUids", "name", "quantitySpecified", "unit", "category", "completed", "createdAt", "updatedAt"]
+    },
+    "GroceryInvite": {
+      "title": "GroceryInvite",
+      "description": "Shareable invitation code for collaborating on a grocery list.",
+      "type": "object",
+      "properties": {
+        "listId": { "type": "string" },
+        "listName": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "ownerName": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["listId", "listName", "ownerId", "ownerName", "active", "createdAt"]
+    },
+    "ImportJob": {
+      "title": "ImportJob",
+      "description": "Tracks AI recipe extraction attempts, errors, and preserved user input for retry.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "sourceUrl": { "type": "string" },
+        "sourcePlatform": { "type": "string" },
+        "rawCaption": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "extracting", "review", "saved", "failed"] },
+        "extractedTitle": { "type": "string" },
+        "errorMessage": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "sourcePlatform", "status", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile and preferences."
+    },
+    "/users/{userId}/recipe_states/{recipeId}": {
+      "schema": { "$ref": "#/entities/RecipeUserState" },
+      "description": "Per-user favorite, view history, and cooking step/ingredient progress."
+    },
+    "/users/{userId}/import_jobs/{jobId}": {
+      "schema": { "$ref": "#/entities/ImportJob" },
+      "description": "User recipe import history and failed job recovery records."
+    },
+    "/recipes/{recipeId}": {
+      "schema": { "$ref": "#/entities/Recipe" },
+      "description": "User-owned and folder-shared recipes."
+    },
+    "/shared_recipes/{shareId}": {
+      "schema": { "$ref": "#/entities/SharedRecipeSnapshot" },
+      "description": "Explicitly published read-only recipe snapshots accessible via share link."
+    },
+    "/folders/{folderId}": {
+      "schema": { "$ref": "#/entities/Folder" },
+      "description": "Recipe folders with multi-user membership and role metadata."
+    },
+    "/folders/{folderId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/FolderMember" },
+      "description": "Folder member profiles and roles."
+    },
+    "/folder_invites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/FolderInvite" },
+      "description": "Shareable invitation codes for folders."
+    },
+    "/grocery_lists/{listId}": {
+      "schema": { "$ref": "#/entities/GroceryList" },
+      "description": "Collaborative grocery lists."
+    },
+    "/grocery_lists/{listId}/items/{itemId}": {
+      "schema": { "$ref": "#/entities/GroceryItem" },
+      "description": "Categorized grocery items."
+    },
+    "/grocery_invites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/GroceryInvite" },
+      "description": "Shareable invitation codes for grocery lists."
+    }
+  }
+}

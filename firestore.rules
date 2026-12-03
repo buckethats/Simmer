@@ -1,0 +1,525 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isStringList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is string);
+    }
+
+    function isIntList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is int);
+    }
+
+    // --- Validation Helpers ---
+
+    function isValidUserProfile(data) {
+      return isBoundedString(data.userId, 1, 128) &&
+             isBoundedString(data.name, 1, 80) &&
+             (!('email' in data) || isBoundedString(data.email, 0, 160)) &&
+             (!('avatarUrl' in data) || isBoundedString(data.avatarUrl, 0, 500)) &&
+             data.measurementSystem in ['metric', 'imperial'] &&
+             data.themeMode in ['system', 'light', 'dark'] &&
+             isBoundedString(data.language, 1, 40) &&
+             data.notificationsEnabled is bool &&
+             isStringList(data.recentSearches, 10) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidRecipe(data) {
+      return isBoundedString(data.ownerId, 1, 128) &&
+             isBoundedString(data.title, 1, 160) &&
+             (!('description' in data) || isBoundedString(data.description, 0, 1000)) &&
+             (!('imageUrl' in data) || isBoundedString(data.imageUrl, 0, 1000)) &&
+             (!('sourceUrl' in data) || isBoundedString(data.sourceUrl, 0, 1000)) &&
+             data.sourcePlatform in ['tiktok', 'instagram', 'youtube', 'pinterest', 'facebook', 'website', 'screenshot', 'manual'] &&
+             (!('creator' in data) || isBoundedString(data.creator, 0, 120)) &&
+             (!('prepTimeMinutes' in data) || (data.prepTimeMinutes is int && data.prepTimeMinutes >= 0 && data.prepTimeMinutes <= 10000)) &&
+             (!('cookTimeMinutes' in data) || (data.cookTimeMinutes is int && data.cookTimeMinutes >= 0 && data.cookTimeMinutes <= 10000)) &&
+             (!('totalTimeMinutes' in data) || (data.totalTimeMinutes is int && data.totalTimeMinutes >= 0 && data.totalTimeMinutes <= 20000)) &&
+             data.servings is int && data.servings >= 1 && data.servings <= 100 &&
+             data.difficulty in ['easy', 'medium', 'hard', 'unspecified'] &&
+             (!('cookingTemperature' in data) || isBoundedString(data.cookingTemperature, 0, 100)) &&
+             (!('nutritionSummary' in data) || isBoundedString(data.nutritionSummary, 0, 500)) &&
+             data.ingredients is list && data.ingredients.size() <= 100 && (data.ingredients.size() == 0 || data.ingredients[0] is map) &&
+             isStringList(data.instructions, 100) &&
+             isStringList(data.categories, 15) &&
+             isStringList(data.tags, 25) &&
+             isStringList(data.folderIds, 30) &&
+             isStringList(data.viewerUids, 50) &&
+             isStringList(data.editorUids, 50) &&
+             data.ownerId in data.viewerUids &&
+             data.ownerId in data.editorUids &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidRecipeUserState(data, userId, recipeId) {
+      return data.userId == userId &&
+             data.recipeId == recipeId &&
+             data.favorite is bool &&
+             isIntList(data.checkedIngredients, 100) &&
+             isIntList(data.completedSteps, 100) &&
+             (!('lastViewedAt' in data) || (data.lastViewedAt is timestamp && data.lastViewedAt <= request.time)) &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSharedRecipeSnapshot(data) {
+      return isBoundedString(data.ownerId, 1, 128) &&
+             isBoundedString(data.recipeId, 1, 128) &&
+             isBoundedString(data.title, 1, 160) &&
+             (!('description' in data) || isBoundedString(data.description, 0, 1000)) &&
+             (!('imageUrl' in data) || isBoundedString(data.imageUrl, 0, 1000)) &&
+             (!('sourceUrl' in data) || isBoundedString(data.sourceUrl, 0, 1000)) &&
+             isBoundedString(data.sourcePlatform, 1, 40) &&
+             (!('creator' in data) || isBoundedString(data.creator, 0, 120)) &&
+             (!('prepTimeMinutes' in data) || (data.prepTimeMinutes is int && data.prepTimeMinutes >= 0 && data.prepTimeMinutes <= 10000)) &&
+             (!('cookTimeMinutes' in data) || (data.cookTimeMinutes is int && data.cookTimeMinutes >= 0 && data.cookTimeMinutes <= 10000)) &&
+             (!('totalTimeMinutes' in data) || (data.totalTimeMinutes is int && data.totalTimeMinutes >= 0 && data.totalTimeMinutes <= 20000)) &&
+             data.servings is int && data.servings >= 1 && data.servings <= 100 &&
+             isBoundedString(data.difficulty, 1, 30) &&
+             (!('cookingTemperature' in data) || isBoundedString(data.cookingTemperature, 0, 100)) &&
+             (!('nutritionSummary' in data) || isBoundedString(data.nutritionSummary, 0, 500)) &&
+             data.ingredients is list && data.ingredients.size() <= 100 && (data.ingredients.size() == 0 || data.ingredients[0] is map) &&
+             isStringList(data.instructions, 100) &&
+             (!('categories' in data) || isStringList(data.categories, 15)) &&
+             (!('tags' in data) || isStringList(data.tags, 25)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidFolder(data) {
+      return isBoundedString(data.ownerId, 1, 128) &&
+             isBoundedString(data.name, 1, 80) &&
+             (!('description' in data) || isBoundedString(data.description, 0, 500)) &&
+             (!('coverImageUrl' in data) || isBoundedString(data.coverImageUrl, 0, 1000)) &&
+             data.shared is bool &&
+             isStringList(data.memberUids, 50) &&
+             isStringList(data.editorUids, 50) &&
+             data.ownerId in data.memberUids &&
+             data.ownerId in data.editorUids &&
+             (!('lastInviteCode' in data) || isBoundedString(data.lastInviteCode, 0, 128)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidFolderMember(data, folderId, memberId) {
+      return data.folderId == folderId &&
+             data.userId == memberId &&
+             isBoundedString(data.displayName, 1, 80) &&
+             (!('avatarUrl' in data) || isBoundedString(data.avatarUrl, 0, 500)) &&
+             data.role in ['owner', 'editor', 'viewer'] &&
+             isStringList(data.memberUids, 50) &&
+             memberId in data.memberUids &&
+             data.joinedAt is timestamp && data.joinedAt <= request.time;
+    }
+
+    function isValidFolderInvite(data) {
+      return isBoundedString(data.folderId, 1, 128) &&
+             isBoundedString(data.folderName, 1, 80) &&
+             isBoundedString(data.ownerId, 1, 128) &&
+             isBoundedString(data.ownerName, 1, 80) &&
+             data.defaultRole in ['editor', 'viewer'] &&
+             data.active is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidGroceryList(data) {
+      return isBoundedString(data.ownerId, 1, 128) &&
+             isBoundedString(data.name, 1, 80) &&
+             isStringList(data.memberUids, 50) &&
+             data.ownerId in data.memberUids &&
+             (!('lastInviteCode' in data) || isBoundedString(data.lastInviteCode, 0, 128)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidGroceryItem(data, listId) {
+      return data.listId == listId &&
+             isBoundedString(data.ownerId, 1, 128) &&
+             isStringList(data.memberUids, 50) &&
+             isBoundedString(data.name, 1, 120) &&
+             (!('quantity' in data) || data.quantity is number) &&
+             data.quantitySpecified is bool &&
+             isBoundedString(data.unit, 0, 40) &&
+             data.category in ['Fruits & Vegetables', 'Meat & Fish', 'Dairy', 'Bakery', 'Pantry', 'Frozen', 'Drinks', 'Other'] &&
+             data.completed is bool &&
+             (!('sourceRecipeTitle' in data) || isBoundedString(data.sourceRecipeTitle, 0, 160)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidGroceryInvite(data) {
+      return isBoundedString(data.listId, 1, 128) &&
+             isBoundedString(data.listName, 1, 80) &&
+             isBoundedString(data.ownerId, 1, 128) &&
+             isBoundedString(data.ownerName, 1, 80) &&
+             data.active is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidImportJob(data, userId) {
+      return data.userId == userId &&
+             (!('sourceUrl' in data) || isBoundedString(data.sourceUrl, 0, 1000)) &&
+             isBoundedString(data.sourcePlatform, 1, 40) &&
+             (!('rawCaption' in data) || isBoundedString(data.rawCaption, 0, 5000)) &&
+             data.status in ['pending', 'extracting', 'review', 'saved', 'failed'] &&
+             (!('extractedTitle' in data) || isBoundedString(data.extractedTitle, 0, 160)) &&
+             (!('errorMessage' in data) || isBoundedString(data.errorMessage, 0, 500)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. Users (Private Profile & PII Isolation)
+    match /users/{userId} {
+      allow get, list: if isOwner(userId) && (resource == null || resource.data.userId == request.auth.uid);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'name', 'measurementSystem', 'themeMode', 'language', 'notificationsEnabled', 'recentSearches', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'name', 'email', 'avatarUrl', 'measurementSystem', 'themeMode', 'language', 'notificationsEnabled', 'recentSearches', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email', 'avatarUrl', 'measurementSystem', 'themeMode', 'language', 'notificationsEnabled', 'recentSearches', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // Per-user recipe states (favorites, lastViewedAt, checked ingredients/steps)
+      match /recipe_states/{recipeId} {
+        allow get, list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(recipeId) &&
+                         incoming().keys().hasAll(['userId', 'recipeId', 'favorite', 'checkedIngredients', 'completedSteps', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'recipeId', 'favorite', 'checkedIngredients', 'completedSteps', 'lastViewedAt', 'updatedAt']) &&
+                         isValidRecipeUserState(incoming(), userId, recipeId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(recipeId) &&
+                         isValidRecipeUserState(incoming(), userId, recipeId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().recipeId == existing().recipeId &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['favorite', 'checkedIngredients', 'completedSteps', 'lastViewedAt', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(recipeId);
+      }
+
+      // Per-user import jobs
+      match /import_jobs/{jobId} {
+        allow get, list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(jobId) &&
+                         incoming().keys().hasAll(['userId', 'sourcePlatform', 'status', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'sourceUrl', 'sourcePlatform', 'rawCaption', 'status', 'extractedTitle', 'errorMessage', 'createdAt', 'updatedAt']) &&
+                         isValidImportJob(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(jobId) &&
+                         isValidImportJob(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['sourceUrl', 'sourcePlatform', 'rawCaption', 'status', 'extractedTitle', 'errorMessage', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(jobId);
+      }
+    }
+
+    // 2. Recipes (Owner + Shared Folder Viewers/Editors)
+    match /recipes/{recipeId} {
+      allow get: if isSignedIn() && isValidId(recipeId) && request.auth.uid in existing().viewerUids;
+      allow list: if isSignedIn() && request.auth.uid in resource.data.viewerUids;
+
+      allow create: if isSignedIn() &&
+                       isValidId(recipeId) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().keys().hasAll(['ownerId', 'title', 'sourcePlatform', 'servings', 'difficulty', 'ingredients', 'instructions', 'categories', 'tags', 'folderIds', 'viewerUids', 'editorUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerId', 'title', 'description', 'imageUrl', 'sourceUrl', 'sourcePlatform', 'creator', 'prepTimeMinutes', 'cookTimeMinutes', 'totalTimeMinutes', 'servings', 'difficulty', 'cookingTemperature', 'nutritionSummary', 'ingredients', 'instructions', 'categories', 'tags', 'folderIds', 'viewerUids', 'editorUids', 'createdAt', 'updatedAt']) &&
+                       isValidRecipe(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(recipeId) &&
+                       isValidRecipe(incoming()) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().createdAt == existing().createdAt && (
+                         // Owner can edit everything including folder links & ACLs
+                         (existing().ownerId == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'imageUrl', 'sourceUrl', 'sourcePlatform', 'creator', 'prepTimeMinutes', 'cookTimeMinutes', 'totalTimeMinutes', 'servings', 'difficulty', 'cookingTemperature', 'nutritionSummary', 'ingredients', 'instructions', 'categories', 'tags', 'folderIds', 'viewerUids', 'editorUids', 'updatedAt'])) ||
+                         // Folder editors can edit recipe content (not ACLs/owner)
+                         (request.auth.uid in existing().editorUids &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'imageUrl', 'prepTimeMinutes', 'cookTimeMinutes', 'totalTimeMinutes', 'servings', 'difficulty', 'cookingTemperature', 'nutritionSummary', 'ingredients', 'instructions', 'categories', 'tags', 'updatedAt']))
+                       );
+
+      allow delete: if isSignedIn() && isValidId(recipeId) && existing().ownerId == request.auth.uid;
+    }
+
+    // 3. Explicitly Shared Recipe Snapshots (Get by link ID only, never list)
+    match /shared_recipes/{shareId} {
+      allow get: if isSignedIn() && isValidId(shareId);
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidId(shareId) &&
+                       incoming().ownerId == request.auth.uid &&
+                       exists(/databases/$(database)/documents/recipes/$(incoming().recipeId)) &&
+                       get(/databases/$(database)/documents/recipes/$(incoming().recipeId)).data.ownerId == request.auth.uid &&
+                       incoming().keys().hasAll(['ownerId', 'recipeId', 'title', 'sourcePlatform', 'servings', 'difficulty', 'ingredients', 'instructions', 'createdAt']) &&
+                       incoming().keys().hasOnly(['ownerId', 'recipeId', 'title', 'description', 'imageUrl', 'sourceUrl', 'sourcePlatform', 'creator', 'prepTimeMinutes', 'cookTimeMinutes', 'totalTimeMinutes', 'servings', 'difficulty', 'cookingTemperature', 'nutritionSummary', 'ingredients', 'instructions', 'categories', 'tags', 'createdAt']) &&
+                       isValidSharedRecipeSnapshot(incoming());
+
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidId(shareId) && existing().ownerId == request.auth.uid;
+    }
+
+    // 4. Folders & Shared Collaboration
+    match /folders/{folderId} {
+      allow get: if isSignedIn() && isValidId(folderId) && request.auth.uid in existing().memberUids;
+      allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+      allow create: if isSignedIn() &&
+                       isValidId(folderId) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().keys().hasAll(['ownerId', 'name', 'shared', 'memberUids', 'editorUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerId', 'name', 'description', 'coverImageUrl', 'shared', 'memberUids', 'editorUids', 'lastInviteCode', 'createdAt', 'updatedAt']) &&
+                       isValidFolder(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(folderId) &&
+                       isValidFolder(incoming()) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().createdAt == existing().createdAt && (
+                         // Action 1: Owner full management (rename, cover, sharing, member roles)
+                         (existing().ownerId == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'coverImageUrl', 'shared', 'memberUids', 'editorUids', 'lastInviteCode', 'updatedAt'])) ||
+                         // Action 2: Editor updates folder metadata
+                         (request.auth.uid in existing().editorUids &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'coverImageUrl', 'updatedAt'])) ||
+                         // Action 3: Accept valid invite to join folder
+                         (!(request.auth.uid in existing().memberUids) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['shared', 'memberUids', 'editorUids', 'lastInviteCode', 'updatedAt']) &&
+                          incoming().shared == true &&
+                          incoming().memberUids.hasAll(existing().memberUids) &&
+                          incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+                          request.auth.uid in incoming().memberUids &&
+                          ('lastInviteCode' in incoming()) && isValidId(incoming().lastInviteCode) &&
+                          exists(/databases/$(database)/documents/folder_invites/$(incoming().lastInviteCode)) &&
+                          get(/databases/$(database)/documents/folder_invites/$(incoming().lastInviteCode)).data.folderId == folderId &&
+                          get(/databases/$(database)/documents/folder_invites/$(incoming().lastInviteCode)).data.active == true &&
+                          ((get(/databases/$(database)/documents/folder_invites/$(incoming().lastInviteCode)).data.defaultRole == 'editor' &&
+                            incoming().editorUids.hasAll(existing().editorUids) &&
+                            incoming().editorUids.size() == existing().editorUids.size() + 1 &&
+                            request.auth.uid in incoming().editorUids) ||
+                           (get(/databases/$(database)/documents/folder_invites/$(incoming().lastInviteCode)).data.defaultRole == 'viewer' &&
+                            incoming().editorUids == existing().editorUids))) ||
+                         // Action 4: Non-owner member leaves folder
+                         (request.auth.uid in existing().memberUids &&
+                          existing().ownerId != request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'editorUids', 'updatedAt']) &&
+                          !(request.auth.uid in incoming().memberUids) &&
+                          !(request.auth.uid in incoming().editorUids) &&
+                          existing().memberUids.hasAll(incoming().memberUids) &&
+                          incoming().memberUids.size() == existing().memberUids.size() - 1)
+                       );
+
+      allow delete: if isSignedIn() && isValidId(folderId) && existing().ownerId == request.auth.uid;
+
+      // Folder Members subcollection
+      match /members/{memberId} {
+        allow get: if isSignedIn() && isValidId(folderId) && isValidId(memberId) &&
+                      (request.auth.uid in existing().memberUids ||
+                       (exists(/databases/$(database)/documents/folders/$(folderId)) &&
+                        request.auth.uid in get(/databases/$(database)/documents/folders/$(folderId)).data.memberUids));
+        allow list: if isSignedIn() && isValidId(folderId) &&
+                       (request.auth.uid in resource.data.memberUids ||
+                        (exists(/databases/$(database)/documents/folders/$(folderId)) &&
+                         request.auth.uid in get(/databases/$(database)/documents/folders/$(folderId)).data.memberUids));
+
+        allow create: if isSignedIn() &&
+                         isValidId(folderId) &&
+                         isValidId(memberId) &&
+                         incoming().keys().hasAll(['folderId', 'userId', 'displayName', 'role', 'memberUids', 'joinedAt']) &&
+                         incoming().keys().hasOnly(['folderId', 'userId', 'displayName', 'avatarUrl', 'role', 'memberUids', 'joinedAt']) &&
+                         isValidFolderMember(incoming(), folderId, memberId) &&
+                         exists(/databases/$(database)/documents/folders/$(folderId)) &&
+                         (get(/databases/$(database)/documents/folders/$(folderId)).data.ownerId == request.auth.uid ||
+                          (request.auth.uid == memberId && request.auth.uid in get(/databases/$(database)/documents/folders/$(folderId)).data.memberUids));
+
+        allow update: if isSignedIn() &&
+                         isValidId(folderId) &&
+                         isValidId(memberId) &&
+                         isValidFolderMember(incoming(), folderId, memberId) &&
+                         incoming().folderId == existing().folderId &&
+                         incoming().userId == existing().userId &&
+                         incoming().joinedAt == existing().joinedAt &&
+                         exists(/databases/$(database)/documents/folders/$(folderId)) &&
+                         get(/databases/$(database)/documents/folders/$(folderId)).data.ownerId == request.auth.uid &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['role', 'memberUids', 'displayName', 'avatarUrl']);
+
+        allow delete: if isSignedIn() &&
+                         isValidId(folderId) &&
+                         isValidId(memberId) &&
+                         (request.auth.uid == memberId ||
+                          (exists(/databases/$(database)/documents/folders/$(folderId)) &&
+                           get(/databases/$(database)/documents/folders/$(folderId)).data.ownerId == request.auth.uid));
+      }
+    }
+
+    // 5. Folder Invites (Get by inviteCode only, never list)
+    match /folder_invites/{inviteCode} {
+      allow get: if isSignedIn() && isValidId(inviteCode);
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+                       isValidId(inviteCode) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().keys().hasAll(['folderId', 'folderName', 'ownerId', 'ownerName', 'defaultRole', 'active', 'createdAt']) &&
+                       incoming().keys().hasOnly(['folderId', 'folderName', 'ownerId', 'ownerName', 'defaultRole', 'active', 'createdAt']) &&
+                       isValidFolderInvite(incoming()) &&
+                       exists(/databases/$(database)/documents/folders/$(incoming().folderId)) &&
+                       get(/databases/$(database)/documents/folders/$(incoming().folderId)).data.ownerId == request.auth.uid;
+
+      allow update: if isSignedIn() &&
+                       isValidId(inviteCode) &&
+                       isValidFolderInvite(incoming()) &&
+                       existing().ownerId == request.auth.uid &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().folderId == existing().folderId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['active', 'defaultRole', 'folderName']);
+
+      allow delete: if isSignedIn() && isValidId(inviteCode) && existing().ownerId == request.auth.uid;
+    }
+
+    // 6. Grocery Lists & Categorized Items
+    match /grocery_lists/{listId} {
+      allow get: if isSignedIn() && isValidId(listId) && request.auth.uid in existing().memberUids;
+      allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+      allow create: if isSignedIn() &&
+                       isValidId(listId) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().keys().hasAll(['ownerId', 'name', 'memberUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerId', 'name', 'memberUids', 'lastInviteCode', 'createdAt', 'updatedAt']) &&
+                       isValidGroceryList(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(listId) &&
+                       isValidGroceryList(incoming()) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().createdAt == existing().createdAt && (
+                         (existing().ownerId == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'memberUids', 'lastInviteCode', 'updatedAt'])) ||
+                         (request.auth.uid in existing().memberUids &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt'])) ||
+                         (!(request.auth.uid in existing().memberUids) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'lastInviteCode', 'updatedAt']) &&
+                          incoming().memberUids.hasAll(existing().memberUids) &&
+                          incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+                          request.auth.uid in incoming().memberUids &&
+                          ('lastInviteCode' in incoming()) && isValidId(incoming().lastInviteCode) &&
+                          exists(/databases/$(database)/documents/grocery_invites/$(incoming().lastInviteCode)) &&
+                          get(/databases/$(database)/documents/grocery_invites/$(incoming().lastInviteCode)).data.listId == listId &&
+                          get(/databases/$(database)/documents/grocery_invites/$(incoming().lastInviteCode)).data.active == true)
+                       );
+
+      allow delete: if isSignedIn() && isValidId(listId) && existing().ownerId == request.auth.uid;
+
+      match /items/{itemId} {
+        allow get: if isSignedIn() && isValidId(listId) && isValidId(itemId) &&
+                      (request.auth.uid in existing().memberUids ||
+                       (exists(/databases/$(database)/documents/grocery_lists/$(listId)) &&
+                        request.auth.uid in get(/databases/$(database)/documents/grocery_lists/$(listId)).data.memberUids));
+        allow list: if isSignedIn() && isValidId(listId) &&
+                       (request.auth.uid in resource.data.memberUids ||
+                        (exists(/databases/$(database)/documents/grocery_lists/$(listId)) &&
+                         request.auth.uid in get(/databases/$(database)/documents/grocery_lists/$(listId)).data.memberUids));
+
+        allow create: if isSignedIn() &&
+                         isValidId(listId) &&
+                         isValidId(itemId) &&
+                         incoming().ownerId == request.auth.uid &&
+                         request.auth.uid in incoming().memberUids &&
+                         incoming().keys().hasAll(['listId', 'ownerId', 'memberUids', 'name', 'quantitySpecified', 'unit', 'category', 'completed', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['listId', 'ownerId', 'memberUids', 'name', 'quantity', 'quantitySpecified', 'unit', 'category', 'completed', 'sourceRecipeTitle', 'createdAt', 'updatedAt']) &&
+                         isValidGroceryItem(incoming(), listId) &&
+                         exists(/databases/$(database)/documents/grocery_lists/$(listId)) &&
+                         request.auth.uid in get(/databases/$(database)/documents/grocery_lists/$(listId)).data.memberUids;
+
+        allow update: if isSignedIn() &&
+                         isValidId(listId) &&
+                         isValidId(itemId) &&
+                         request.auth.uid in existing().memberUids &&
+                         isValidGroceryItem(incoming(), listId) &&
+                         incoming().listId == existing().listId &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'quantity', 'quantitySpecified', 'unit', 'category', 'completed', 'memberUids', 'updatedAt']);
+
+        allow delete: if isSignedIn() && isValidId(listId) && isValidId(itemId) && request.auth.uid in existing().memberUids;
+      }
+    }
+
+    // 7. Grocery List Invites
+    match /grocery_invites/{inviteCode} {
+      allow get: if isSignedIn() && isValidId(inviteCode);
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+                       isValidId(inviteCode) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().keys().hasAll(['listId', 'listName', 'ownerId', 'ownerName', 'active', 'createdAt']) &&
+                       incoming().keys().hasOnly(['listId', 'listName', 'ownerId', 'ownerName', 'active', 'createdAt']) &&
+                       isValidGroceryInvite(incoming()) &&
+                       exists(/databases/$(database)/documents/grocery_lists/$(incoming().listId)) &&
+                       get(/databases/$(database)/documents/grocery_lists/$(incoming().listId)).data.ownerId == request.auth.uid;
+
+      allow update: if isSignedIn() &&
+                       isValidId(inviteCode) &&
+                       isValidGroceryInvite(incoming()) &&
+                       existing().ownerId == request.auth.uid &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().listId == existing().listId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['active', 'listName']);
+
+      allow delete: if isSignedIn() && isValidId(inviteCode) && existing().ownerId == request.auth.uid;
+    }
+  }
+}
