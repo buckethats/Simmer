@@ -1,4 +1,5 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.util.Base64
 
 plugins {
   alias(libs.plugins.android.application)
@@ -6,6 +7,16 @@ plugins {
   alias(libs.plugins.google.devtools.ksp)
   alias(libs.plugins.secrets)
   alias(libs.plugins.google.services)
+}
+
+// Restore debug.keystore automatically from debug.keystore.base64 when cloned from GitHub
+run {
+  val debugKeystoreFile = rootProject.file("debug.keystore")
+  val debugKeystoreB64File = rootProject.file("debug.keystore.base64")
+  if (!debugKeystoreFile.exists() && debugKeystoreB64File.exists()) {
+    val decoded = Base64.getMimeDecoder().decode(debugKeystoreB64File.readText())
+    debugKeystoreFile.writeBytes(decoded)
+  }
 }
 
 android {

@@ -4,7 +4,11 @@ import android.graphics.Bitmap
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.ai.ExtractionSourceMode
 import com.example.ai.RecipeAiExtractor
+import com.example.ai.RecipeExtractionRequest
+import com.example.ai.RecipeExtractor
+import com.example.ai.SamplePlaceholderRecipes
 import com.example.data.FolderRepository
 import com.example.data.GroceryAndUserRepository
 import com.example.data.RecipeRepository
@@ -53,7 +57,7 @@ class SimmerViewModel(
     private val folderRepo: FolderRepository,
     private val groceryUserRepo: GroceryAndUserRepository,
     private val webFetcher: WebContentFetcher = WebContentFetcher(),
-    private val aiExtractor: RecipeAiExtractor = RecipeAiExtractor()
+    private val aiExtractor: RecipeExtractor = RecipeAiExtractor()
 ) : ViewModel() {
 
     private companion object {
@@ -185,7 +189,14 @@ class SimmerViewModel(
         )
     }
 
-    fun startManualDraft(existingRecipe: Recipe? = null) {
+    fun startManualDraft(existingRecipe: Recipe? = null, preserveCurrentSource: Boolean = false) {
+        val currentState = _importState.value
+        val keptUrl = if (existingRecipe == null && preserveCurrentSource) currentState.sourceUrl.trim() else ""
+        val keptPlatform = if (existingRecipe == null && preserveCurrentSource && keptUrl.isNotBlank()) {
+            RecipeMath.detectPlatform(keptUrl)
+        } else {
+            "manual"
+        }
         val draft = if (existingRecipe != null) {
             ExtractedRecipeDraft(
                 title = existingRecipe.title,
@@ -208,16 +219,33 @@ class SimmerViewModel(
             )
         } else {
             ExtractedRecipeDraft(
-                sourcePlatform = "manual",
+                sourceUrl = keptUrl,
+                sourcePlatform = keptPlatform,
                 servings = 2,
                 ingredients = listOf(Ingredient(name = "", quantitySpecified = false)),
                 instructions = listOf("")
             )
         }
         _importState.value = ImportUiState(
-            sourceUrl = existingRecipe?.sourceUrl.orEmpty(),
-            detectedPlatform = existingRecipe?.sourcePlatform ?: "manual",
+            sourceUrl = existingRecipe?.sourceUrl.orEmpty().ifBlank { keptUrl },
+            detectedPlatform = existingRecipe?.sourcePlatform ?: keptPlatform,
             draft = draft
+        )
+    }
+
+    fun startSamplePlaceholderDraft() {
+        val currentState = _importState.value
+        val url = currentState.sourceUrl.trim()
+        val platform = if (url.isNotBlank()) RecipeMath.detectPlatform(url) else "manual"
+        _importState.value = ImportUiState(
+            sourceUrl = url,
+            rawCaption = currentState.rawCaption,
+            detectedPlatform = platform,
+            draft = SamplePlaceholderRecipes.buildDraft(
+                sourceUrl = url,
+                sourcePlatform = platform
+            ),
+            warningMessage = SamplePlaceholderRecipes.PLACEHOLDER_NOTICE
         )
     }
 
@@ -325,27 +353,33 @@ class SimmerViewModel(
             }
 
             val result = aiExtractor.extractRecipe(
-                sourceUrl = url,
-                sourcePlatform = platform,
-                fetchedTitle = fetchedTitle,
-                fetchedDescription = fetchedDesc,
-                fetchedCreator = fetchedCreator,
-                fetchedImageUrl = fetchedImage,
-                structuredJsonLd = jsonLd,
-                pageTextSnippet = snippet,
-                userCaptionOrText = caption,
-                images = images,
-                mediaBytes = mediaBytes,
-                mediaMimeType = mediaMimeType,
+                request = RecipeExtractionRequest(
+                    sourceUrl = url,
+                    sourcePlatform = platform,
+                    fetchedTitle = fetchedTitle,
+                    fetchedDescription = fetchedDesc,
+                    fetchedCreator = fetchedCreator,
+                    fetchedImageUrl = fetchedImage,
+                    structuredJsonLd = jsonLd,
+                    pageTextSnippet = snippet,
+                    userCaptionOrText = caption,
+                    images = images,
+                    mediaBytes = mediaBytes,
+                    mediaMimeType = mediaMimeType
+                ),
                 onStageChange = { stage ->
                     _importState.value = _importState.value.copy(stage = stage)
                 }
             )
 
             result.fold(
-                onSuccess = { draft ->
+                onSuccess = { extraction ->
+                    val draft = extraction.draft
                     val missingWarning = buildList {
-                        fetchWarning?.let { add(it) }
+                        extraction.noticeMessage?.let { add(it) }
+                        if (extraction.mode == ExtractionSourceMode.CLOUD_AI) {
+                            fetchWarning?.let { add(it) }
+                        }
                         if ("recipe_content_unavailable" in draft.missingFields ||
                             (draft.ingredients.isEmpty() && draft.instructions.isEmpty())
                         ) {

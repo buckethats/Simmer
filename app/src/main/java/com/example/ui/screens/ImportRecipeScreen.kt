@@ -108,6 +108,7 @@ fun ImportRecipeScreen(
     onCaptionChange: (String) -> Unit,
     onStartAiImport: (List<Bitmap>, ByteArray?, String?) -> Unit,
     onStartManual: () -> Unit,
+    onStartSamplePlaceholder: () -> Unit = {},
     onUpdateDraft: ((ExtractedRecipeDraft) -> ExtractedRecipeDraft) -> Unit,
     onSaveRecipe: (List<String>) -> Unit,
     onClearDraft: () -> Unit
@@ -328,7 +329,10 @@ fun ImportRecipeScreen(
                                             color = MaterialTheme.colorScheme.onErrorContainer
                                         )
                                     }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
                                         TextButton(
                                             onClick = {
                                                 onStartAiImport(
@@ -342,6 +346,12 @@ fun ImportRecipeScreen(
                                         }
                                         TextButton(onClick = onStartManual) {
                                             Text("Enter manually")
+                                        }
+                                        TextButton(
+                                            onClick = onStartSamplePlaceholder,
+                                            modifier = Modifier.testTag("load_sample_placeholder_button")
+                                        ) {
+                                            Text("Load sample draft (Placeholder)")
                                         }
                                     }
                                 }

@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">Simmer</string>
+    <string name="firebase_appcheck_debug_token" translatable="false"></string>
 </resources>

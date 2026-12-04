@@ -1,7 +1,7 @@
 package com.example.ai
 
-import android.graphics.Bitmap
 import android.util.Log
+import com.example.firebase.AppCheckStatus
 import com.example.model.ExtractedRecipeDraft
 import com.example.model.ImportStage
 import com.example.model.Ingredient
@@ -42,7 +42,10 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
     "deadline exceeded",
 )
 
-class RecipeAiExtractor {
+private const val AI_REQUIRES_FIREBASE_MESSAGE =
+    "Cloud AI extraction requires Firebase AI Logic & App Check (not configured in this build). Paste a recipe caption or website link to parse on-device, enter manually, or load a sample placeholder draft."
+
+class RecipeAiExtractor : RecipeExtractor {
 
     private val recipeSchema = Schema.obj(
         properties = mapOf(
@@ -175,57 +178,65 @@ class RecipeAiExtractor {
         return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackModel) }
     }
 
-    suspend fun extractRecipe(
-        sourceUrl: String,
-        sourcePlatform: String,
-        fetchedTitle: String,
-        fetchedDescription: String,
-        fetchedCreator: String,
-        fetchedImageUrl: String,
-        structuredJsonLd: String,
-        pageTextSnippet: String,
-        userCaptionOrText: String,
-        images: List<Bitmap> = emptyList(),
-        mediaBytes: ByteArray? = null,
-        mediaMimeType: String? = null,
+    override suspend fun extractRecipe(
+        request: RecipeExtractionRequest,
         onStageChange: (ImportStage) -> Unit
-    ): Result<ExtractedRecipeDraft> {
-        return try {
-            onStageChange(ImportStage.IDENTIFYING_INGREDIENTS)
+    ): Result<RecipeExtractionResult> {
+        onStageChange(ImportStage.IDENTIFYING_INGREDIENTS)
+        val localDraft = LocalRecipeParser.parse(request)
 
+        // When App Check is not configured (e.g. standalone Android Studio APK without a registered
+        // debug token or reCAPTCHA key), avoid firing a doomed Firebase AI call that returns an
+        // "App Check token is invalid" error; prefer deterministic on-device extraction first.
+        if (!AppCheckStatus.isProviderConfigured) {
+            if (localDraft != null) {
+                onStageChange(ImportStage.CREATING_INSTRUCTIONS)
+                onStageChange(ImportStage.PREPARING_RECIPE)
+                return Result.success(
+                    RecipeExtractionResult(
+                        draft = localDraft,
+                        mode = ExtractionSourceMode.ON_DEVICE_PARSER,
+                        noticeMessage = "Extracted directly on-device. (Cloud AI features require Firebase & App Check configuration.)"
+                    )
+                )
+            }
+            return Result.failure(IllegalStateException(AI_REQUIRES_FIREBASE_MESSAGE))
+        }
+
+        return try {
             val promptText = buildString {
                 appendLine("Extract the recipe from the available sources below.")
-                if (sourceUrl.isNotBlank()) appendLine("Source URL: $sourceUrl")
-                appendLine("Platform: $sourcePlatform")
-                if (fetchedTitle.isNotBlank()) appendLine("Page/Video Title: $fetchedTitle")
-                if (fetchedCreator.isNotBlank()) appendLine("Creator: $fetchedCreator")
-                if (fetchedDescription.isNotBlank()) appendLine("Meta Description: $fetchedDescription")
-                if (userCaptionOrText.isNotBlank()) {
+                if (request.sourceUrl.isNotBlank()) appendLine("Source URL: ${request.sourceUrl}")
+                appendLine("Platform: ${request.sourcePlatform}")
+                if (request.fetchedTitle.isNotBlank()) appendLine("Page/Video Title: ${request.fetchedTitle}")
+                if (request.fetchedCreator.isNotBlank()) appendLine("Creator: ${request.fetchedCreator}")
+                if (request.fetchedDescription.isNotBlank()) appendLine("Meta Description: ${request.fetchedDescription}")
+                if (request.userCaptionOrText.isNotBlank()) {
                     appendLine("--- USER PROVIDED CAPTION / TEXT ---")
-                    appendLine(userCaptionOrText.take(8000))
+                    appendLine(request.userCaptionOrText.take(8000))
                 }
-                if (structuredJsonLd.isNotBlank()) {
+                if (request.structuredJsonLd.isNotBlank()) {
                     appendLine("--- WEBSITE JSON-LD RECIPE DATA ---")
-                    appendLine(structuredJsonLd.take(7000))
+                    appendLine(request.structuredJsonLd.take(7000))
                 }
-                if (pageTextSnippet.isNotBlank()) {
+                if (request.pageTextSnippet.isNotBlank()) {
                     appendLine("--- WEBSITE TEXT CONTENT ---")
-                    appendLine(pageTextSnippet.take(6000))
+                    appendLine(request.pageTextSnippet.take(6000))
                 }
-                if (images.isNotEmpty()) {
+                if (request.images.isNotEmpty()) {
                     appendLine("Also analyze the attached screenshot(s)/photo(s) for recipe text, ingredients, and instructions (OCR + visual understanding).")
                 }
-                if (mediaBytes != null && !mediaMimeType.isNullOrBlank()) {
+                if (request.mediaBytes != null && !request.mediaMimeType.isNullOrBlank()) {
                     appendLine("Also transcribe audio and read on-screen text from the attached video/audio clip.")
                 }
             }
 
             val promptContent = content {
-                images.take(4).forEach { bmp ->
+                request.images.take(4).forEach { bmp ->
                     image(bmp)
                 }
-                if (mediaBytes != null && !mediaMimeType.isNullOrBlank()) {
-                    inlineData(mediaBytes, mediaMimeType)
+                if (request.mediaBytes != null && !request.mediaMimeType.isNullOrBlank()) {
+                    inlineData(request.mediaBytes, request.mediaMimeType)
                 }
                 text(promptText)
             }
@@ -247,27 +258,72 @@ class RecipeAiExtractor {
             }
 
             if (jsonString.isBlank()) {
-                return Result.failure(IllegalStateException("AI extraction returned an empty response."))
+                return fallbackToLocalOrFail(
+                    localDraft = localDraft,
+                    error = IllegalStateException("AI extraction returned an empty response."),
+                    onStageChange = onStageChange
+                )
             }
 
             onStageChange(ImportStage.PREPARING_RECIPE)
             val draft = parseDraft(
                 jsonString = jsonString,
-                sourceUrl = sourceUrl,
-                sourcePlatform = sourcePlatform,
-                fallbackImageUrl = fetchedImageUrl,
-                fallbackCreator = fetchedCreator,
-                fallbackTitle = fetchedTitle
+                sourceUrl = request.sourceUrl,
+                sourcePlatform = request.sourcePlatform,
+                fallbackImageUrl = request.fetchedImageUrl,
+                fallbackCreator = request.fetchedCreator,
+                fallbackTitle = request.fetchedTitle
             )
-            Result.success(draft)
+            Result.success(
+                RecipeExtractionResult(
+                    draft = draft,
+                    mode = ExtractionSourceMode.CLOUD_AI
+                )
+            )
         } catch (e: TimeoutCancellationException) {
-            Log.e(TAG, "AI extraction timed out", e)
-            Result.failure(Exception("Recipe extraction timed out. Please retry or edit manually."))
+            Log.w(TAG, "AI extraction timed out", e)
+            fallbackToLocalOrFail(
+                localDraft = localDraft,
+                error = Exception("Recipe extraction timed out. Please retry or edit manually."),
+                onStageChange = onStageChange
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "AI extraction failed", e)
-            Result.failure(e)
+            Log.w(TAG, "AI extraction failed; attempting local fallback", e)
+            val sanitizedError = sanitizeAiError(e)
+            fallbackToLocalOrFail(
+                localDraft = localDraft,
+                error = sanitizedError,
+                onStageChange = onStageChange
+            )
+        }
+    }
+
+    private fun fallbackToLocalOrFail(
+        localDraft: ExtractedRecipeDraft?,
+        error: Exception,
+        onStageChange: (ImportStage) -> Unit
+    ): Result<RecipeExtractionResult> {
+        if (localDraft != null) {
+            onStageChange(ImportStage.PREPARING_RECIPE)
+            return Result.success(
+                RecipeExtractionResult(
+                    draft = localDraft,
+                    mode = ExtractionSourceMode.ON_DEVICE_PARSER,
+                    noticeMessage = "Extracted directly on-device (${error.localizedMessage ?: "cloud AI unavailable"})."
+                )
+            )
+        }
+        return Result.failure(error)
+    }
+
+    private fun sanitizeAiError(e: Exception): Exception {
+        val msg = e.message.orEmpty().lowercase()
+        return if ("app check" in msg || "403" in msg || "401" in msg || "not been used" in msg) {
+            IllegalStateException(AI_REQUIRES_FIREBASE_MESSAGE)
+        } else {
+            e
         }
     }
 

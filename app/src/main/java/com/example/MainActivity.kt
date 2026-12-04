@@ -529,7 +529,13 @@ private fun SimmerAppShell(
                                     onUrlChange = viewModel::updateImportUrl,
                                     onCaptionChange = viewModel::updateImportCaption,
                                     onStartAiImport = viewModel::runAiImport,
-                                    onStartManual = { viewModel.startManualDraft(null) },
+                                    onStartManual = {
+                                        viewModel.startManualDraft(
+                                            existingRecipe = null,
+                                            preserveCurrentSource = true
+                                        )
+                                    },
+                                    onStartSamplePlaceholder = viewModel::startSamplePlaceholderDraft,
                                     onUpdateDraft = viewModel::updateDraft,
                                     onSaveRecipe = { folderIds ->
                                         viewModel.saveDraftAsRecipe(
